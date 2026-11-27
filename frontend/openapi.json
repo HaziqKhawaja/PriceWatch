@@ -258,6 +258,53 @@
         }
       }
     },
+    "/api/v1/admin/retailers/{retailer_id}/unblock": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Unblock Retailer",
+        "operationId": "unblock_retailer_api_v1_admin_retailers__retailer_id__unblock_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "retailer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Retailer Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__schemas__admin__RetailerRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/scrape-runs": {
       "post": {
         "tags": [
@@ -1505,6 +1552,7 @@
         "properties": {
           "url": {
             "type": "string",
+            "maxLength": 2048,
             "title": "Url"
           }
         },
@@ -1580,6 +1628,51 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "scrape_status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "blocked",
+              "disallowed",
+              "fetch_failed",
+              "parse_failed"
+            ],
+            "title": "Scrape Status"
+          },
+          "scrape_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scrape Error Code"
+          },
+          "scrape_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scrape Error"
+          },
+          "next_scrape_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Scrape At"
           }
         },
         "type": "object",
@@ -1592,7 +1685,11 @@
           "current_price",
           "in_stock",
           "last_scraped_at",
-          "created_at"
+          "created_at",
+          "scrape_status",
+          "scrape_error_code",
+          "scrape_error",
+          "next_scrape_at"
         ],
         "title": "ProductRead"
       },
@@ -1663,6 +1760,51 @@
             "format": "date-time",
             "title": "Created At"
           },
+          "scrape_status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "blocked",
+              "disallowed",
+              "fetch_failed",
+              "parse_failed"
+            ],
+            "title": "Scrape Status"
+          },
+          "scrape_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scrape Error Code"
+          },
+          "scrape_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scrape Error"
+          },
+          "next_scrape_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Scrape At"
+          },
           "watch": {
             "$ref": "#/components/schemas/WatchSummary"
           }
@@ -1678,6 +1820,10 @@
           "in_stock",
           "last_scraped_at",
           "created_at",
+          "scrape_status",
+          "scrape_error_code",
+          "scrape_error",
+          "next_scrape_at",
           "watch"
         ],
         "title": "ProductWithWatch"
@@ -1804,6 +1950,10 @@
             "type": "integer",
             "title": "Failed"
           },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
           "error_summary": {
             "anyOf": [
               {
@@ -1824,6 +1974,7 @@
           "products_attempted",
           "succeeded",
           "failed",
+          "skipped",
           "error_summary"
         ],
         "title": "ScrapeRunRead"
@@ -1840,7 +1991,14 @@
             "title": "Price"
           },
           "in_stock": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "In Stock"
           }
         },
@@ -1907,7 +2065,14 @@
             "title": "Ma 30"
           },
           "in_stock": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "In Stock"
           }
         },
@@ -2246,6 +2411,51 @@
               }
             ],
             "title": "In Stock"
+          },
+          "scrape_status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "blocked",
+              "disallowed",
+              "fetch_failed",
+              "parse_failed"
+            ],
+            "title": "Scrape Status"
+          },
+          "scrape_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scrape Error Code"
+          },
+          "scrape_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scrape Error"
+          },
+          "next_scrape_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Scrape At"
           }
         },
         "type": "object",
@@ -2254,7 +2464,11 @@
           "title",
           "url",
           "current_price",
-          "in_stock"
+          "in_stock",
+          "scrape_status",
+          "scrape_error_code",
+          "scrape_error",
+          "next_scrape_at"
         ],
         "title": "WatchProduct"
       },
@@ -2527,6 +2741,29 @@
           "rate_limit_seconds": {
             "type": "integer",
             "title": "Rate Limit Seconds"
+          },
+          "blocked_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Until"
+          },
+          "block_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Reason"
           }
         },
         "type": "object",
@@ -2536,7 +2773,9 @@
           "domain",
           "scraper_key",
           "active",
-          "rate_limit_seconds"
+          "rate_limit_seconds",
+          "blocked_until",
+          "block_reason"
         ],
         "title": "RetailerRead"
       },

@@ -1,9 +1,9 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, PlainSerializer
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
 Money = Annotated[Decimal, PlainSerializer(lambda v: f"{v:.2f}", return_type=str)]
 
@@ -20,8 +20,12 @@ def _check_url(value: str) -> str:
     return value
 
 
+ScrapeStatus = Literal["ok", "blocked", "disallowed", "fetch_failed", "parse_failed"]
+
+
 class ProductCreate(BaseModel):
-    url: Annotated[str, AfterValidator(_check_url)]
+    # Validated by the add-product service, which reports invalid_url / unsafe_url (spec 16.7).
+    url: Annotated[str, Field(max_length=2048)]
 
 
 class RetailerRead(BaseModel):
@@ -53,6 +57,10 @@ class ProductRead(BaseModel):
     in_stock: bool | None
     last_scraped_at: datetime | None
     created_at: datetime
+    scrape_status: ScrapeStatus
+    scrape_error_code: str | None
+    scrape_error: str | None
+    next_scrape_at: datetime | None
 
 
 class ProductWithWatch(ProductRead):

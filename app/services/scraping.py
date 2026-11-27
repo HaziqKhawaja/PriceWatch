@@ -12,5 +12,5 @@ def fetch_html(url: str, *, domain: str, rate_limit_seconds: float) -> str:
 def scrape(
     url: str, scraper: BaseScraper, *, domain: str, rate_limit_seconds: float
 ) -> ScrapeResult:
-    """Fetch and parse; raises FetchError or ParseError."""
-    return scraper.parse(fetch_html(url, domain=domain, rate_limit_seconds=rate_limit_seconds))
+    """Fetch and parse via the strategy; raises FetchError, ParseError or UnsupportedURLError."""
+    return scraper.scrape(url, domain=domain, rate_limit_seconds=rate_limit_seconds)

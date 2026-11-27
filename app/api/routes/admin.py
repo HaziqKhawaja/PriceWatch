@@ -49,6 +49,18 @@ def update_retailer(retailer_id: int, payload: RetailerUpdate, db: DbSession):
     return retailer
 
 
+@router.post("/retailers/{retailer_id}/unblock", response_model=RetailerRead)
+def unblock_retailer(retailer_id: int, db: DbSession):
+    retailer = db.get(Retailer, retailer_id)
+    if retailer is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Retailer not found")
+    retailer.blocked_until = None
+    retailer.block_reason = None
+    db.commit()
+    db.refresh(retailer)
+    return retailer
+
+
 @router.post("/scrape-runs", response_model=ScrapeRunRead, status_code=status.HTTP_202_ACCEPTED)
 def trigger_scrape_run(db: DbSession, background_tasks: BackgroundTasks):
     try:

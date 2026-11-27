@@ -145,3 +145,32 @@ def test_does_not_commit(db_session, product, make_watch):
     # nothing was committed: rolling back the outer test transaction state discards it
     db_session.rollback()
     assert db_session.get(Notification, ids[0]) is None
+
+
+def test_restock_fires_across_unknown_stock(db_session, product, make_watch):
+    make_watch(notify_on_restock=True)
+    out = snap(db_session, product, 10, False)
+    unknown = snap(db_session, product, 10, None)
+    # false -> null: nothing; null -> true after a known false: restock.
+    assert run(db_session, product, out, unknown) == []
+    notes = run(db_session, product, unknown, snap(db_session, product, 10, True))
+    assert [n.type for n in notes] == ["restock"]
+
+
+def test_no_restock_from_or_to_unknown(db_session, product, make_watch):
+    make_watch(notify_on_restock=True)
+    first_unknown = snap(db_session, product, 10, None)
+    # Never known before: null -> true is not a restock.
+    assert run(db_session, product, first_unknown, snap(db_session, product, 10, True)) == []
+    known_true = snap(db_session, product, 10, True)
+    unknown = snap(db_session, product, 10, None)
+    assert run(db_session, product, known_true, unknown) == []
+    # Last known stock is true, so true after null is no restock either.
+    assert run(db_session, product, unknown, snap(db_session, product, 10, True)) == []
+
+
+def test_price_drop_unaffected_by_unknown_stock(db_session, product, make_watch):
+    w = make_watch(target_price=Decimal("50"))
+    prev, cur = snap(db_session, product, 60, None), snap(db_session, product, 40, None)
+    assert [n.type for n in run(db_session, product, prev, cur)] == ["price_drop"]
+    assert w.price_alert_active is True

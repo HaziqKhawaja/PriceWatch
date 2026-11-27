@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ExternalLink } from "lucide-react";
 import type { Product } from "@/api/queries/products";
+import { ScrapeStatusBadge } from "@/components/watches/ScrapeStatusBadge";
 import { StockBadge } from "@/components/watches/StockBadge";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -39,7 +40,12 @@ export function ProductHeader({
         <span className="tabular text-3xl font-semibold" data-testid="current-price">
           {formatMoney(product.current_price)}
         </span>
-        <StockBadge inStock={product.in_stock} />
+        <StockBadge inStock={product.in_stock} lastScrapedAt={product.last_scraped_at} />
+        <ScrapeStatusBadge
+          status={product.scrape_status}
+          error={product.scrape_error}
+          code={product.scrape_error_code}
+        />
         {isAllTimeLow && (
           <Badge className="bg-price-down text-background hover:bg-price-down">
             All-time low

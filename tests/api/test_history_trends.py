@@ -196,3 +196,18 @@ def test_csv_route_not_shadowed(client, auth_headers, product):
     assert client.get(f"{BASE}/{product.id}/history", headers=auth_headers).json()["total"] == 40
     csv_resp = client.get(f"{BASE}/{product.id}/history.csv", headers=auth_headers)
     assert csv_resp.headers["content-type"].startswith("text/csv")
+
+
+def test_unknown_stock_in_history_trends_and_csv(client, auth_headers, db_session):
+    product = make_product(db_session, n_days=3)
+    for snap in db_session.query(PriceSnapshot).filter_by(product_id=product.id):
+        snap.in_stock = None
+    db_session.flush()
+    history = client.get(f"{BASE}/{product.id}/history", headers=auth_headers).json()
+    assert all(i["in_stock"] is None for i in history["items"])
+    trends = client.get(f"{BASE}/{product.id}/trends", headers=auth_headers).json()
+    assert all(p["in_stock"] is None for p in trends["series"])
+    for suffix in ("history.csv", "history.csv?normalized=true"):
+        resp = client.get(f"{BASE}/{product.id}/{suffix}", headers=auth_headers)
+        rows = list(csv.DictReader(io.StringIO(resp.text)))
+        assert rows and all(r["in_stock"] == "" for r in rows)

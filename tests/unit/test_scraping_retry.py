@@ -134,3 +134,12 @@ def test_scrape_signature_is_keyword_only(open_robots):
     html(open_robots)
     with pytest.raises(TypeError):
         scrape(URL, StubScraper(), "shopalpha.mock", 1)
+
+
+def test_scrape_delegates_to_scraper_scrape():
+    class Overriding(StubScraper):
+        def scrape(self, url, *, domain, rate_limit_seconds):
+            return ScrapeResult(Decimal("2.00"), None, "api", None)
+
+    result = scrape(URL, Overriding(), **KW)
+    assert (result.price, result.in_stock) == (Decimal("2.00"), None)

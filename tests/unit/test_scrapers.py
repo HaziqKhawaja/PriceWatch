@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from app.scrapers.base import ParseError, ScrapeResult
+from app.scrapers.base import ParseError, ScrapeResult, UnsupportedURLError
 from app.scrapers.betamart import BetaMartScraper
 from app.scrapers.gammagoods import GammaGoodsScraper
 from app.scrapers.shopalpha import ShopAlphaScraper
@@ -86,7 +86,7 @@ def test_shopalpha_invalid_price_and_json():
 def test_shopalpha_list_and_graph_forms():
     product = (
         '{"@type": "Product", "name": "X", "sku": "S1", "offers": '
-        '{"price": "10", "availability": "https://schema.org/InStock"}}'
+        '{"price": "10", "priceCurrency": "USD", "availability": "https://schema.org/InStock"}}'
     )
     as_list = f'<script type="application/ld+json">[{{"@type":"Thing"}}, {product}]</script>'
     result = ShopAlphaScraper().parse(as_list)
@@ -135,7 +135,7 @@ def _ld(payload: str) -> str:
 
 SA_PRODUCT = (
     '{"@type": "Product", "name": " X ", "sku": "S1", "offers": '
-    '{"price": "10", "availability": "https://schema.org/InStock"}}'
+    '{"price": "10", "priceCurrency": "USD", "availability": "https://schema.org/InStock"}}'
 )
 
 
@@ -147,13 +147,23 @@ def test_shopalpha_malformed_block_skipped_for_later_valid_block():
 def test_shopalpha_type_list_and_list_offers():
     product = (
         '{"@type": ["Thing", "Product"], "name": "X", "offers": '
-        '[{"price": "$1,010.5", "availability": "OutOfStock", "priceCurrency": "EUR"}]}'
+        '[{"price": "$1,010.5", "availability": "OutOfStock", "priceCurrency": "USD"}]}'
     )
     result = ShopAlphaScraper().parse(_ld(product))
     assert result.price == Decimal("1010.50")
     assert result.in_stock is False
-    assert result.currency == "EUR"
+    assert result.currency == "USD"
     assert result.external_id is None
+
+
+def test_shopalpha_rejects_non_usd_and_missing_availability():
+    eur = '{"@type": "Product", "name": "X", "offers": {"price": "1", "priceCurrency": "EUR"}}'
+    with pytest.raises(ParseError) as info:
+        ShopAlphaScraper().parse(_ld(eur))
+    assert info.value.code == "unsupported_currency"
+    no_stock = '{"@type": "Product", "name": "X", "offers": {"price": "1", "priceCurrency": "USD"}}'
+    with pytest.raises(ParseError, match="availability"):
+        ShopAlphaScraper().parse(_ld(no_stock))
 
 
 @pytest.mark.parametrize(
@@ -186,8 +196,34 @@ def test_parse_price_rejects(raw):
         parse_price(raw)
 
 
+def test_parse_error_default_code_and_unsupported_url_error():
+    assert ParseError("x").code == "parse_failed"
+    assert ParseError("x", code="no_price").code == "no_price"
+    assert UnsupportedURLError("x").code == "api_key_required"
+
+
 def test_matches_handles_invalid_url():
     scraper = ShopAlphaScraper()
     assert scraper.matches("http://shopalpha.mock/x") is True
     assert scraper.matches("http://[::1/x") is False
     assert scraper.matches("/relative") is False
+
+
+def test_matches_www_and_subdomains():
+    scraper = ShopAlphaScraper()
+    assert scraper.matches("http://www.shopalpha.mock/x")
+    assert scraper.matches("http://m.shopalpha.mock/x")
+    assert not scraper.matches("http://notshopalpha.mock/x")
+
+
+def test_domainless_scraper_never_matches():
+    from app.scrapers.generic import GenericScraper
+
+    assert GenericScraper().matches("http://example.com/x") is False
+
+
+def test_base_parse_not_implemented():
+    from app.scrapers.amazon import AmazonScraper
+
+    with pytest.raises(NotImplementedError):
+        AmazonScraper().parse("<html></html>")

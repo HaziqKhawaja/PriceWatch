@@ -37,6 +37,8 @@ class RetailerRead(BaseModel):
     scraper_key: str
     active: bool
     rate_limit_seconds: int
+    blocked_until: datetime | None
+    block_reason: str | None
 
 
 class RetailerCreate(BaseModel):
@@ -63,4 +65,5 @@ class ScrapeRunRead(BaseModel):
     products_attempted: int
     succeeded: int
     failed: int
+    skipped: int
     error_summary: str | None

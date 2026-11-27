@@ -4,12 +4,14 @@ import { parseApiError, type ApiError } from "./errors";
 export class ApiRequestError extends Error implements ApiError {
   readonly status: number;
   readonly fieldErrors: Record<string, string>;
+  readonly code?: string;
 
   constructor(error: ApiError) {
     super(error.message);
     this.name = "ApiRequestError";
     this.status = error.status;
     this.fieldErrors = error.fieldErrors;
+    this.code = error.code;
   }
 }
 

@@ -1,20 +1,44 @@
 import re
-from abc import ABC, abstractmethod
+from abc import ABC
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from typing import Literal
 from urllib.parse import urlsplit
+
+from app.services.fetcher import fetch
 
 CENT = Decimal("0.01")
 
+ParseCode = Literal[
+    "parse_failed",
+    "no_product_data",
+    "no_price",
+    "ambiguous_price",
+    "variant_required",
+    "unsupported_currency",
+]
+
 
 class ParseError(Exception):
-    """Raised when a page cannot be parsed into a ScrapeResult."""
+    """Raised when a page cannot be parsed into a ScrapeResult. `code` says why."""
+
+    def __init__(self, message: str, *, code: ParseCode = "parse_failed"):
+        super().__init__(message)
+        self.code = code
+
+
+class UnsupportedURLError(Exception):
+    """The URL belongs to a retailer PriceWatch deliberately doesn't scrape (yet)."""
+
+    def __init__(self, message: str, *, code: Literal["api_key_required"] = "api_key_required"):
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
 class ScrapeResult:
     price: Decimal
-    in_stock: bool
+    in_stock: bool | None  # None = the store publishes no stock data
     title: str
     external_id: str | None
     currency: str = "USD"
@@ -23,28 +47,43 @@ class ScrapeResult:
 def parse_price(raw: object) -> Decimal:
     """Parse a price like '129.99' or '$1,129.99' into a Decimal quantized to 0.01."""
     if raw is None:
-        raise ParseError("Missing price")
+        raise ParseError("Missing price", code="no_price")
     text = re.sub(r"[\s$,]", "", str(raw))
     try:
         value = Decimal(text)
     except InvalidOperation:
-        raise ParseError(f"Invalid price: {raw!r}") from None
+        raise ParseError(f"Invalid price: {raw!r}", code="no_price") from None
     if not value.is_finite() or value < 0:
-        raise ParseError(f"Invalid price: {raw!r}")
+        raise ParseError(f"Invalid price: {raw!r}", code="no_price")
     return value.quantize(CENT)
+
+
+def host_matches(url: str, domain: str) -> bool:
+    """True if url's host (lowercased, no leading www.) is `domain` or a subdomain of it."""
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return False
+    if host is None:
+        return False
+    host = host.lower().rstrip(".").removeprefix("www.")
+    domain = domain.lower()
+    return host == domain or host.endswith("." + domain)
 
 
 class BaseScraper(ABC):
     key: str  # matches retailers.scraper_key
-    domain: str  # hostname served by this scraper
+    domain: str | None = None  # hostname served by this scraper; None = domain-agnostic
 
     def matches(self, url: str) -> bool:
-        try:
-            host = urlsplit(url).hostname
-        except ValueError:
-            return False
-        return host is not None and host.lower() == self.domain.lower()
+        return self.domain is not None and host_matches(url, self.domain)
 
-    @abstractmethod
+    def scrape(self, url: str, *, domain: str, rate_limit_seconds: float) -> ScrapeResult:
+        """Fetch the page politely and parse it; API/JSON strategies override this.
+        Raises FetchError, ParseError or UnsupportedURLError."""
+        response = fetch(url, domain=domain, rate_limit_seconds=rate_limit_seconds, expect="html")
+        return self.parse(response.text)
+
     def parse(self, html: str) -> ScrapeResult:
         """Parse product HTML; raise ParseError on missing or invalid data."""
+        raise NotImplementedError

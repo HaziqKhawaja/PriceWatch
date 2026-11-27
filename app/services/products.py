@@ -1,5 +1,6 @@
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -7,20 +8,83 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import PriceSnapshot, Product, Retailer, User, Watch
-from app.scrapers.base import ParseError
-from app.scrapers.registry import get_scraper_by_key
+from app.scrapers.base import ParseError, ScrapeResult, UnsupportedURLError
+from app.scrapers.registry import detect, get_scraper_by_key
+from app.services import url_safety
 from app.services.scrape_runs import next_scrape_time
 from app.services.scraping import FetchError, scrape
 
-
-class UnsupportedRetailerError(Exception):
-    def __init__(self, host: str):
-        super().__init__(f"Unsupported retailer: {host}")
-        self.host = host
+NEW_RETAILER_RATE_LIMIT_SECONDS = 5
+TRACKING_PARAMS = frozenset({"fbclid", "gclid", "ref", "ref_", "tag"})
 
 
-class ScrapeFailedError(Exception):
-    pass
+class AddProductError(Exception):
+    """Adding a product failed for a reason the user can act on (spec 16.7)."""
+
+    def __init__(self, code: str, message: str, status: int = 400):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status = status
+
+
+_FETCH_ERRORS: dict[str, tuple[str, int, str]] = {
+    "invalid_url": ("invalid_url", 400, "That doesn't look like a valid http(s) product URL."),
+    "unsafe_url": ("unsafe_url", 400, "That URL points to a private or internal address."),
+    "offsite_redirect": (
+        "offsite_redirect",
+        400,
+        "That URL redirects to a different site, which PriceWatch won't follow.",
+    ),
+    "disallowed_by_robots": (
+        "disallowed_by_robots",
+        400,
+        "The store's robots.txt doesn't allow PriceWatch to fetch this page.",
+    ),
+    "blocked": (
+        "blocked",
+        502,
+        "The store refused PriceWatch (blocked or CAPTCHA). It won't be retried for a while.",
+    ),
+    "not_found": ("fetch_failed", 502, "The page was not found."),
+    "rate_limited": (
+        "fetch_failed",
+        502,
+        "The store asked PriceWatch to slow down; try again later.",
+    ),
+    "fetch_failed": (
+        "fetch_failed",
+        502,
+        "PriceWatch couldn't fetch that page. Try again later.",
+    ),
+}
+
+_PARSE_MESSAGES = {
+    "no_product_data": "This page has no product data PriceWatch can read.",
+    "no_price": "Product data was found, but no usable price.",
+    "ambiguous_price": "The page lists several products or a price range, so the price is unclear.",
+    "variant_required": (
+        "This product has several variants with different prices. "
+        "Pick one on the store page and paste that URL."
+    ),
+    "unsupported_currency": "Only prices in USD are supported.",
+}
+
+
+def map_scrape_error(exc: Exception) -> AddProductError:
+    """Translate a scraping exception into the add-product error (spec 16.7)."""
+    if isinstance(exc, FetchError):
+        code, status, message = _FETCH_ERRORS.get(exc.code, _FETCH_ERRORS["fetch_failed"])
+        return AddProductError(code, message, status)
+    if isinstance(exc, UnsupportedURLError):
+        return AddProductError("api_key_required", str(exc), 400)
+    if isinstance(exc, ParseError):
+        if exc.code in _PARSE_MESSAGES:
+            return AddProductError(exc.code, _PARSE_MESSAGES[exc.code], 400)
+        return AddProductError(
+            "no_product_data", "PriceWatch couldn't read product details from this page.", 400
+        )
+    raise exc
 
 
 def normalize_url(url: str) -> str:
@@ -39,54 +103,152 @@ def normalize_url(url: str) -> str:
     return urlunsplit((parts.scheme.lower(), netloc, path, parts.query, ""))
 
 
+def _is_tracking(name: str) -> bool:
+    name = unquote(name).lower()
+    return name.startswith("utm_") or name in TRACKING_PARAMS
+
+
+def strip_tracking_params(url: str) -> str:
+    """Drop utm_*, fbclid, gclid, ref, ref_ and tag query params; keep everything else."""
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    kept = [p for p in parts.query.split("&") if p and not _is_tracking(p.split("=", 1)[0])]
+    return urlunsplit(parts._replace(query="&".join(kept)))
+
+
+def domain_of(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower().rstrip(".").removeprefix("www.")
+
+
+def find_retailer(db: Session, host: str) -> Retailer | None:
+    """The retailer whose domain equals host or is a parent domain of it (longest wins)."""
+    matches = [
+        r for r in db.scalars(select(Retailer)) if host == r.domain or host.endswith("." + r.domain)
+    ]
+    return max(matches, key=lambda r: len(r.domain), default=None)
+
+
+def _check_url(url: str) -> None:
+    try:
+        url_safety.check_outbound_url(
+            url, allowed_hosts=get_settings().scraper_allowed_hosts, label="URL"
+        )
+    except url_safety.InvalidURLError as exc:
+        raise AddProductError("invalid_url", str(exc)) from None
+    except url_safety.UnsafeURLError as exc:
+        raise AddProductError("unsafe_url", str(exc)) from None
+
+
+def _check_retailer_usable(retailer: Retailer) -> None:
+    if not retailer.active:
+        raise AddProductError("unsupported_retailer", f"{retailer.name} is disabled.")
+    if retailer.blocked_until is not None and retailer.blocked_until > datetime.now(UTC):
+        raise AddProductError(
+            "blocked",
+            f"{retailer.name} is refusing PriceWatch right now; "
+            f"retry after {retailer.blocked_until:%Y-%m-%d}.",
+            502,
+        )
+
+
+def _scrape_known(db: Session, retailer: Retailer, url: str) -> ScrapeResult:
+    scraper = get_scraper_by_key(retailer.scraper_key)
+    if scraper is None:
+        raise AddProductError("unsupported_retailer", f"{retailer.name} is not supported.")
+    try:
+        return scrape(
+            url,
+            scraper,
+            domain=retailer.domain,
+            rate_limit_seconds=retailer.rate_limit_seconds,
+        )
+    except (FetchError, ParseError, UnsupportedURLError) as exc:
+        if isinstance(exc, FetchError) and exc.code == "blocked":
+            retailer.blocked_until = datetime.now(UTC) + timedelta(
+                days=get_settings().BLOCK_COOLDOWN_DAYS
+            )
+            retailer.block_reason = exc.block_reason or str(exc)
+            db.commit()
+        raise map_scrape_error(exc) from exc
+
+
+@dataclass
+class _Scraped:
+    result: ScrapeResult
+    retailer: Retailer
+
+
+def _scrape_new(db: Session, url: str, domain: str) -> _Scraped:
+    try:
+        detection = detect(url, domain=domain, rate_limit_seconds=NEW_RETAILER_RATE_LIMIT_SECONDS)
+    except (FetchError, ParseError, UnsupportedURLError) as exc:
+        raise map_scrape_error(exc) from exc
+    retailer = Retailer(
+        name=domain,
+        domain=domain,
+        scraper_key=detection.scraper.key,
+        active=True,
+        rate_limit_seconds=NEW_RETAILER_RATE_LIMIT_SECONDS,
+    )
+    return _Scraped(detection.result, retailer)
+
+
 def add_product_for_user(db: Session, user: User, url: str) -> tuple[Product, Watch, bool]:
-    normalized = normalize_url(url)
-    host = (urlsplit(normalized).hostname or "").lower()
-    retailer = db.scalar(select(Retailer).where(Retailer.domain == host, Retailer.active.is_(True)))
-    if retailer is None:
-        raise UnsupportedRetailerError(host)
+    url = url.strip()
+    _check_url(url)
+    normalized = strip_tracking_params(normalize_url(url))
+    domain = domain_of(normalized)
 
     product = db.scalar(select(Product).where(Product.url == normalized))
     created = product is None
     if product is None:
-        scraper = get_scraper_by_key(retailer.scraper_key)
-        if scraper is None:
-            raise UnsupportedRetailerError(host)
-        try:
-            result = scrape(
-                normalized,
-                scraper,
-                domain=retailer.domain,
-                rate_limit_seconds=retailer.rate_limit_seconds,
-            )
-        except (FetchError, ParseError) as exc:
-            raise ScrapeFailedError(str(exc)) from exc
+        retailer = find_retailer(db, domain)
+        if retailer is not None:
+            _check_retailer_usable(retailer)
+            result = _scrape_known(db, retailer, normalized)
+        else:
+            scraped = _scrape_new(db, normalized, domain)
+            result, retailer = scraped.result, scraped.retailer
         now = datetime.now(UTC)
-        product = Product(
-            retailer_id=retailer.id,
-            url=normalized,
-            title=result.title,
-            external_id=result.external_id,
-            current_price=result.price,
-            in_stock=result.in_stock,
-            last_scraped_at=now,
-            scrape_status="ok",
-            next_scrape_at=next_scrape_time(
-                now, timedelta(minutes=get_settings().SCRAPE_INTERVAL_MINUTES)
-            ),
-        )
-        product.snapshots.append(
-            PriceSnapshot(price=result.price, in_stock=result.in_stock, scraped_at=now)
-        )
+
+        def new_product(retailer: Retailer) -> Product:
+            product = Product(
+                # A not-yet-persisted retailer (new domain) is saved with the product.
+                **({"retailer": retailer} if retailer.id is None else {"retailer_id": retailer.id}),
+                url=normalized,
+                title=result.title,
+                external_id=result.external_id,
+                current_price=result.price,
+                in_stock=result.in_stock,
+                last_scraped_at=now,
+                scrape_status="ok",
+                next_scrape_at=next_scrape_time(
+                    now, timedelta(minutes=get_settings().SCRAPE_INTERVAL_MINUTES)
+                ),
+            )
+            product.snapshots.append(
+                PriceSnapshot(price=result.price, in_stock=result.in_stock, scraped_at=now)
+            )
+            return product
+
         try:
             with db.begin_nested():
+                product = new_product(retailer)
                 db.add(product)
         except IntegrityError:
-            # Concurrent insert of the same URL: reuse the winner's row.
+            # A concurrent request inserted the same URL, or created this new domain's
+            # retailer first: reuse the winner's rows.
             product = db.scalar(select(Product).where(Product.url == normalized))
-            if product is None:
-                raise
-            created = False
+            if product is not None:
+                created = False
+            else:
+                winner = find_retailer(db, domain) if retailer.id is None else None
+                if winner is None:
+                    raise
+                with db.begin_nested():
+                    product = new_product(winner)
+                    db.add(product)
 
     watch = db.scalar(select(Watch).where(Watch.user_id == user.id, Watch.product_id == product.id))
     if watch is None:

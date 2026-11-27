@@ -44,6 +44,9 @@ export function ChartTooltipContent({
       {point.in_stock === false && (
         <p className="text-xs text-muted-foreground">Out of stock</p>
       )}
+      {point.in_stock === null && (
+        <p className="text-xs text-muted-foreground">Stock unknown</p>
+      )}
     </div>
   );
 }

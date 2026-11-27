@@ -9,12 +9,20 @@ import {
   note,
   pageOf,
 } from "@/components/notifications/fixtures";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
 import { WatchlistPage } from "./WatchlistPage";
 
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
+
+const OK_SCRAPE = {
+  scrape_status: "ok",
+  scrape_error_code: null,
+  scrape_error: null,
+  next_scrape_at: null,
+} as const;
 
 function watch(
   id: number,
@@ -24,7 +32,14 @@ function watch(
   return {
     id,
     product_id: id + 100,
-    product: { id: id + 100, title, url: "u", current_price: "39.99", in_stock: true },
+    product: {
+      id: id + 100,
+      title,
+      url: "u",
+      current_price: "39.99",
+      in_stock: true,
+      ...OK_SCRAPE,
+    },
     target_price: "35.00",
     notify_on_restock: false,
     webhook_url: null,
@@ -58,6 +73,7 @@ const lamp = watch(2, "Bright Lamp", {
     url: "u",
     current_price: null,
     in_stock: null,
+    ...OK_SCRAPE,
   },
   trend: { days: 30, points: [], pct_change: null, is_all_time_low: null },
 });
@@ -68,6 +84,7 @@ const chair = watch(3, "Cozy Chair", {
     url: "u",
     current_price: "100.00",
     in_stock: false,
+    ...OK_SCRAPE,
   },
   trend: { days: 30, points: [], pct_change: 3, is_all_time_low: null },
 });
@@ -80,7 +97,9 @@ const openDialog = vi.fn();
 function renderPage(route = "/") {
   return renderWithProviders(
     <AddProductDialogContext.Provider value={{ open: openDialog }}>
-      <WatchlistPage />
+      <TooltipProvider>
+        <WatchlistPage />
+      </TooltipProvider>
     </AddProductDialogContext.Provider>,
     { route },
   );
@@ -105,6 +124,31 @@ const rowTitles = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   server.use(emptyNotificationsHandler());
+});
+
+describe("WatchlistPage scrape state", () => {
+  it("shows Stock unknown and a scrape status badge in rows and cards", async () => {
+    const flaky = watch(4, "Flaky Fan", {
+      last_scraped_at: "2026-11-01T00:00:00Z",
+      product: {
+        id: 104,
+        title: "Flaky Fan",
+        url: "u",
+        current_price: "20.00",
+        in_stock: null,
+        scrape_status: "blocked",
+        scrape_error_code: "blocked",
+        scrape_error: "Store returned 403",
+        next_scrape_at: null,
+      },
+    });
+    serve([flaky]);
+    renderPage();
+    const t = within(await screen.findByRole("table"));
+    expect(await t.findByText("Stock unknown")).toBeInTheDocument();
+    expect(t.getByText("Blocked by site")).toBeInTheDocument();
+    expect(t.queryByText("Unknown")).not.toBeInTheDocument();
+  });
 });
 
 describe("WatchlistPage", () => {

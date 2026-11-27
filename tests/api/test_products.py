@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -106,10 +107,122 @@ def test_other_scrapers(client, auth_headers, seed_retailers, mock_http):
     assert body["in_stock"] is False
 
 
-def test_unsupported_domain(client, auth_headers, seed_retailers):
-    resp = add(client, auth_headers, "http://example.com/items/1")
+GENERIC_URL = "https://shop.example.com/p/widget"
+
+
+def product_page(availability: str | None = "InStock", price: str | None = "19.99") -> str:
+    offer = {"@type": "Offer", "priceCurrency": "USD"}
+    if price is not None:
+        offer["price"] = price
+    if availability:
+        offer["availability"] = f"https://schema.org/{availability}"
+    data = {"@context": "https://schema.org", "@type": "Product", "name": "Widget", "sku": "W-1"}
+    data["offers"] = offer
+    import json
+
+    return (
+        f'<html><head><script type="application/ld+json">{json.dumps(data)}</script></head></html>'
+    )
+
+
+def detail(resp):
+    body = resp.json()["detail"]
+    assert set(body) == {"code", "message"}
+    return body
+
+
+def test_unknown_domain_creates_retailer(client, auth_headers, mock_http, db_session):
+    mock_http.get("https://shop.example.com/robots.txt", status=404)
+    mock_http.get(GENERIC_URL, content_type="text/html", body=product_page(None))
+    resp = add(client, auth_headers, GENERIC_URL)
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["in_stock"] is None
+    assert body["current_price"] == "19.99"
+    assert body["scrape_status"] == "ok"
+    assert body["scrape_error_code"] is None and body["scrape_error"] is None
+    assert body["next_scrape_at"] is not None
+    assert body["retailer"]["name"] == body["retailer"]["domain"] == "shop.example.com"
+    retailer = db_session.scalar(select(Retailer).where(Retailer.domain == "shop.example.com"))
+    assert (retailer.scraper_key, retailer.rate_limit_seconds, retailer.active) == (
+        "generic",
+        5,
+        True,
+    )
+    snap = db_session.scalars(select(PriceSnapshot)).one()
+    assert snap.in_stock is None
+    # A second product on the same domain reuses the retailer (www. is stripped).
+    other = "https://www.shop.example.com/p/gadget"
+    mock_http.get("https://www.shop.example.com/robots.txt", status=404)
+    mock_http.get(other, content_type="text/html", body=product_page("OutOfStock"))
+    second = add(client, auth_headers, other)
+    assert second.status_code == 201
+    assert second.json()["retailer"]["id"] == body["retailer"]["id"]
+    assert second.json()["in_stock"] is False
+    assert (
+        db_session.scalar(
+            select(func.count()).select_from(Retailer).where(Retailer.domain == "shop.example.com")
+        )
+        == 1
+    )
+
+
+def test_failed_detection_creates_no_retailer(client, auth_headers, mock_http, db_session):
+    mock_http.get("https://shop.example.com/robots.txt", status=404)
+    mock_http.get(GENERIC_URL, content_type="text/html", body="<html><body>hi</body></html>")
+    resp = add(client, auth_headers, GENERIC_URL)
     assert resp.status_code == 400
-    assert resp.json() == {"detail": "Unsupported retailer: example.com"}
+    assert detail(resp)["code"] == "no_product_data"
+    assert db_session.scalar(select(func.count()).select_from(Retailer)) == 0
+    assert db_session.scalar(select(func.count()).select_from(Product)) == 0
+
+
+def test_no_price_and_unsupported_currency(client, auth_headers, mock_http):
+    mock_http.get("https://shop.example.com/robots.txt", status=404)
+    mock_http.get(GENERIC_URL, content_type="text/html", body=product_page("InStock", None))
+    resp = add(client, auth_headers, GENERIC_URL)
+    assert (resp.status_code, detail(resp)["code"]) == (400, "no_price")
+    mock_http.replace(
+        "GET",
+        GENERIC_URL,
+        content_type="text/html",
+        body=product_page().replace("USD", "EUR"),
+    )
+    resp = add(client, auth_headers, GENERIC_URL)
+    assert (resp.status_code, detail(resp)["code"]) == (400, "unsupported_currency")
+
+
+def test_tracking_params_stripped(client, auth_headers, seed_retailers, mock_http):
+    mock_http.get(URL, content_type="text/html", body=html("shopalpha_in_stock.html"))
+    first = add(client, auth_headers, URL + "?utm_source=x&fbclid=1&keep=2&ref=z")
+    assert first.status_code == 201
+    assert first.json()["url"] == URL + "?keep=2"
+    assert add(client, auth_headers, URL + "?keep=2&gclid=9").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("url", "code"),
+    [
+        ("ftp://shopalpha.mock/x", "invalid_url"),
+        ("not-a-url", "invalid_url"),
+        ("", "invalid_url"),
+        ("http://user:pw@shopalpha.mock/x", "invalid_url"),
+        ("http://localhost/x", "unsafe_url"),
+        ("http://10.0.0.5/x", "unsafe_url"),
+    ],
+)
+def test_invalid_and_unsafe_urls(client, auth_headers, seed_retailers, url, code):
+    resp = add(client, auth_headers, url)
+    assert resp.status_code == 400
+    assert detail(resp)["code"] == code
+    assert detail(resp)["message"]
+
+
+def test_amazon_rejected_without_fetching(client, auth_headers, seed_retailers, mock_http):
+    resp = add(client, auth_headers, "https://www.amazon.com/dp/B000000000")
+    assert resp.status_code == 400
+    assert detail(resp)["code"] == "api_key_required"
+    assert len(mock_http.calls) == 0
 
 
 def test_inactive_retailer(client, auth_headers, seed_retailers, db_session):
@@ -118,7 +231,46 @@ def test_inactive_retailer(client, auth_headers, seed_retailers, db_session):
     db_session.commit()
     resp = add(client, auth_headers)
     assert resp.status_code == 400
-    assert "shopalpha.mock" in resp.json()["detail"]
+    assert detail(resp) == {"code": "unsupported_retailer", "message": "ShopAlpha is disabled."}
+
+
+def test_blocked_sets_cooldown_then_rejects(
+    client, auth_headers, seed_retailers, mock_http, db_session
+):
+    mock_http.get(URL, status=403)
+    resp = add(client, auth_headers)
+    assert (resp.status_code, detail(resp)["code"]) == (502, "blocked")
+    retailer = db_session.scalar(select(Retailer).where(Retailer.domain == "shopalpha.mock"))
+    db_session.refresh(retailer)
+    assert retailer.blocked_until is not None and retailer.block_reason
+    calls = len(page_calls(mock_http))
+    again = add(client, auth_headers, URL + "?other=1")
+    assert (again.status_code, detail(again)["code"]) == (502, "blocked")
+    assert "retry after" in detail(again)["message"]
+    assert len(page_calls(mock_http)) == calls  # no request during the cooldown
+
+
+def test_existing_product_reused_during_cooldown(
+    client, auth_headers, second_headers, seed_retailers, mock_http, db_session
+):
+    mock_http.get(URL, content_type="text/html", body=html("shopalpha_in_stock.html"))
+    assert add(client, auth_headers).status_code == 201
+    retailer = db_session.scalar(select(Retailer).where(Retailer.domain == "shopalpha.mock"))
+    retailer.blocked_until = datetime.now(UTC) + timedelta(days=1)
+    db_session.commit()
+    assert add(client, second_headers).status_code == 200
+
+
+def test_disallowed_by_robots(client, auth_headers, seed_retailers, mock_http):
+    mock_http.remove("GET", re.compile(r"http://[a-z]+\.mock:8080/robots\.txt"))
+    mock_http.get(
+        "http://shopalpha.mock:8080/robots.txt",
+        body="User-agent: *\nDisallow: /items\n",
+        content_type="text/plain",
+    )
+    resp = add(client, auth_headers)
+    assert (resp.status_code, detail(resp)["code"]) == (400, "disallowed_by_robots")
+    assert len(page_calls(mock_http)) == 0
 
 
 def test_upstream_error_persists_nothing(
@@ -127,9 +279,23 @@ def test_upstream_error_persists_nothing(
     mock_http.get(URL, status=500)
     resp = add(client, auth_headers)
     assert resp.status_code == 502
-    assert resp.json() == {"detail": "Failed to scrape product"}
+    assert detail(resp)["code"] == "fetch_failed"
     for model in (Product, PriceSnapshot, Watch):
         assert db_session.scalar(select(func.count()).select_from(model)) == 0
+
+
+def test_not_found_reports_fetch_failed(client, auth_headers, seed_retailers, mock_http):
+    mock_http.get(URL, status=404)
+    resp = add(client, auth_headers)
+    assert (resp.status_code, detail(resp)["code"]) == (502, "fetch_failed")
+    assert detail(resp)["message"] == "The page was not found."
+
+
+def test_rate_limited_reports_fetch_failed(client, auth_headers, seed_retailers, mock_http):
+    mock_http.get(URL, status=429, headers={"Retry-After": "5"})
+    resp = add(client, auth_headers)
+    assert (resp.status_code, detail(resp)["code"]) == (502, "fetch_failed")
+    assert "slow down" in detail(resp)["message"]
 
 
 def test_network_error_502(client, auth_headers, seed_retailers, mock_http):
@@ -137,11 +303,32 @@ def test_network_error_502(client, auth_headers, seed_retailers, mock_http):
     assert add(client, auth_headers).status_code == 502
 
 
-def test_parse_failure_502(client, auth_headers, seed_retailers, mock_http, db_session):
+def test_parse_failure_is_no_product_data(
+    client, auth_headers, seed_retailers, mock_http, db_session
+):
     mock_http.get(URL, content_type="text/html", body=html("malformed.html"))
     resp = add(client, auth_headers)
-    assert resp.status_code == 502
+    assert resp.status_code == 400
+    assert detail(resp)["code"] == "no_product_data"
     assert db_session.scalar(select(func.count()).select_from(Product)) == 0
+
+
+def test_product_exposes_scrape_fields(client, auth_headers, seed_retailers, mock_http, db_session):
+    mock_http.get(URL, content_type="text/html", body=html("shopalpha_in_stock.html"))
+    pid = add(client, auth_headers).json()["id"]
+    product = db_session.get(Product, pid)
+    product.scrape_status = "blocked"
+    product.scrape_error_code = "blocked"
+    product.scrape_error = "refused"
+    db_session.commit()
+    for body in (
+        client.get(f"/api/v1/products/{pid}", headers=auth_headers).json(),
+        client.get("/api/v1/products", headers=auth_headers).json()["items"][0],
+    ):
+        assert body["scrape_status"] == "blocked"
+        assert body["scrape_error_code"] == "blocked"
+        assert body["scrape_error"] == "refused"
+        assert body["next_scrape_at"] is not None
 
 
 def test_requires_auth(client):
@@ -152,9 +339,9 @@ def test_requires_auth(client):
 
 @pytest.mark.parametrize(
     "payload",
-    [{}, {"url": ""}, {"url": "not-a-url"}, {"url": "ftp://shopalpha.mock/x"}, {"url": 5}],
+    [{}, {"url": 5}],
 )
-def test_invalid_url_422(client, auth_headers, payload):
+def test_invalid_payload_422(client, auth_headers, payload):
     resp = client.post("/api/v1/products", json=payload, headers=auth_headers)
     assert resp.status_code == 422
 

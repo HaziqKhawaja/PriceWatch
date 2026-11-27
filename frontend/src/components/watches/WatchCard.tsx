@@ -3,6 +3,7 @@ import type { WatchSummary } from "@/api/queries/watches";
 import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { StatusBadges } from "./StatusBadges";
+import { ScrapeStatusBadge } from "./ScrapeStatusBadge";
 import { StockBadge } from "./StockBadge";
 import { WatchRowMenu } from "./WatchRowMenu";
 import { Sparkline } from "@/components/charts/Sparkline";
@@ -50,7 +51,12 @@ export function WatchCard({ watch: w }: { watch: WatchSummary }) {
         <PctChange pct={w.trend.pct_change} />
       </div>
       <div className="flex flex-wrap items-center gap-1">
-        <StockBadge inStock={w.product.in_stock} />
+        <StockBadge inStock={w.product.in_stock} lastScrapedAt={w.last_scraped_at} />
+        <ScrapeStatusBadge
+          status={w.product.scrape_status}
+          error={w.product.scrape_error}
+          code={w.product.scrape_error_code}
+        />
         <StatusBadges watch={w} hideEmpty />
       </div>
     </li>

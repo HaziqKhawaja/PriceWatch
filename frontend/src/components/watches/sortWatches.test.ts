@@ -12,7 +12,17 @@ function w(
   return {
     id,
     product_id: id,
-    product: { id, title, url: "u", current_price: price, in_stock: true },
+    product: {
+      id,
+      title,
+      url: "u",
+      current_price: price,
+      in_stock: true,
+      scrape_status: "ok",
+      scrape_error_code: null,
+      scrape_error: null,
+      next_scrape_at: null,
+    },
     target_price: null,
     notify_on_restock: false,
     webhook_url: null,

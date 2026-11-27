@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import PriceSnapshot, Product, Retailer, ScrapeRun
-from app.scrapers.base import ParseError
+from app.scrapers.base import ParseError, UnsupportedURLError
 from app.scrapers.registry import get_scraper_by_key
 from app.services import alerts, webhooks
 from app.services.rate_limit import rate_limiter
@@ -139,7 +139,9 @@ def _record_failure(db: Session, product_id: int, exc: Exception) -> None:
     else:
         product.consecutive_failures += 1
         if isinstance(exc, ParseError):
-            product.scrape_status, code = "parse_failed", "parse_failed"
+            product.scrape_status, code = "parse_failed", exc.code
+        elif isinstance(exc, UnsupportedURLError):
+            product.scrape_status, code = "fetch_failed", exc.code
         else:
             product.scrape_status = "fetch_failed"
             code = code or "fetch_failed"

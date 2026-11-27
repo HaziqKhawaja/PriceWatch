@@ -15,13 +15,20 @@ RETAILERS = [
     {"name": "BetaMart", "domain": "betamart.mock", "scraper_key": "betamart"},
     {"name": "GammaGoods", "domain": "gammagoods.mock", "scraper_key": "gammagoods"},
 ]
+# Real stores (spec 16.2): polite 5s spacing; mocks keep 1s.
+REAL_RETAILERS = [
+    {"name": "BestBuy", "domain": "bestbuy.com", "scraper_key": "bestbuy"},
+    {"name": "Amazon", "domain": "amazon.com", "scraper_key": "amazon"},
+    {"name": "Walmart", "domain": "walmart.com", "scraper_key": "walmart"},
+    {"name": "Target", "domain": "target.com", "scraper_key": "target"},
+]
 
 
 def seed_retailers(db: Session) -> None:
-    for data in RETAILERS:
+    for data, rate_limit in [(d, 1) for d in RETAILERS] + [(d, 5) for d in REAL_RETAILERS]:
         retailer = db.scalar(select(Retailer).where(Retailer.domain == data["domain"]))
         if retailer is None:
-            db.add(Retailer(**data, active=True, rate_limit_seconds=1))
+            db.add(Retailer(**data, active=True, rate_limit_seconds=rate_limit))
         else:
             retailer.name = data["name"]
             retailer.scraper_key = data["scraper_key"]
@@ -45,7 +52,7 @@ def main() -> None:
     with SessionLocal() as db:
         seed_retailers(db)
         seed_admin(db)
-    logger.info("Seeded %d retailers", len(RETAILERS))
+    logger.info("Seeded %d retailers", len(RETAILERS) + len(REAL_RETAILERS))
 
 
 if __name__ == "__main__":

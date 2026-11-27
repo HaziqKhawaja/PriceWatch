@@ -57,12 +57,26 @@ describe("PriceChart", () => {
   });
 });
 
+describe("PriceChart with unknown stock", () => {
+  it("renders a series containing null in_stock without crashing", () => {
+    const unknown = series.map((p) => ({ ...p, in_stock: null }));
+    render(<PriceChart series={unknown} targetPrice={null} rangeKey="30d" />);
+    expect(screen.queryByTestId("chart-skeleton")).not.toBeInTheDocument();
+  });
+});
+
 describe("ChartTooltipContent", () => {
   it("shows date, price and out-of-stock", () => {
     render(<ChartTooltipContent point={series[1]} />);
     expect(screen.getByText("Nov 2, 2026")).toBeInTheDocument();
     expect(screen.getByText("$34.99")).toBeInTheDocument();
     expect(screen.getByText("Out of stock")).toBeInTheDocument();
+  });
+
+  it("shows Stock unknown for null stock and nothing extra for in stock", () => {
+    render(<ChartTooltipContent point={{ ...series[0]!, in_stock: null }} />);
+    expect(screen.getByText("Stock unknown")).toBeInTheDocument();
+    expect(screen.queryByText("Out of stock")).not.toBeInTheDocument();
   });
 
   it("omits out-of-stock when in stock and renders nothing without a point", () => {

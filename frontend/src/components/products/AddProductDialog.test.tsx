@@ -99,6 +99,47 @@ describe("AddProductDialog", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("201 with unknown stock adds the restock-alerts note to the toast", async () => {
+    mockPost(201, { ...product, in_stock: null });
+    renderWithProviders(<Harness />);
+    await submit();
+    await waitFor(() =>
+      expect(screen.getByTestId("where")).toHaveTextContent("/products/7"),
+    );
+    expect(toast.success).toHaveBeenCalledWith("Now watching Widget Pro", {
+      description:
+        "Price tracked. This store doesn't publish stock data, so restock alerts aren't available.",
+    });
+  });
+
+  it("400 with a coded detail shows the message and no retry", async () => {
+    mockPost(400, {
+      detail: {
+        code: "variant_required",
+        message: "This product has several variants. Paste a variant URL.",
+      },
+    });
+    renderWithProviders(<Harness />);
+    await submit();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This product has several variants. Paste a variant URL.",
+    );
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("502 with a coded detail shows its message (not the generic one) with retry", async () => {
+    mockPost(502, {
+      detail: { code: "blocked", message: "ShopAlpha is refusing PriceWatch right now." },
+    });
+    renderWithProviders(<Harness />);
+    await submit();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "ShopAlpha is refusing PriceWatch right now.",
+    );
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
   it("pending: shows fetching state and blocks every way of closing", async () => {
     server.use(
       http.post("*/api/v1/products", async () => {

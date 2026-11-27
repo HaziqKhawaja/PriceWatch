@@ -51,6 +51,42 @@ const price = () => screen.getByLabelText("Target price");
 const webhook = () => screen.getByLabelText("Webhook URL");
 const save = () => screen.getByRole("button", { name: "Save changes" });
 
+describe("EditWatchSheet unknown stock", () => {
+  function setupUnknown(stockUnknown: boolean, w: Watch = watch) {
+    return renderWithProviders(
+      <EditWatchSheet
+        open
+        onOpenChange={vi.fn()}
+        productTitle="Acme Kettle"
+        watch={w}
+        productId={3}
+        stockUnknown={stockUnknown}
+      />,
+    );
+  }
+
+  it("disables the restock toggle with an explanation", () => {
+    setupUnknown(true);
+    const toggle = screen.getByRole("switch", { name: "Restock alerts" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAccessibleDescription(
+      "Unavailable: this store doesn't publish stock data.",
+    );
+  });
+
+  it("keeps the saved value untouched and leaves Save disabled", () => {
+    setupUnknown(true, { ...watch, notify_on_restock: true });
+    expect(screen.getByRole("switch", { name: "Restock alerts" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  });
+
+  it("leaves the toggle enabled when stock is known", () => {
+    setupUnknown(false);
+    expect(screen.getByRole("switch", { name: "Restock alerts" })).toBeEnabled();
+    expect(screen.getByText("Alert me when it comes back in stock")).toBeInTheDocument();
+  });
+});
+
 describe("EditWatchSheet edit mode", () => {
   it("fills initial values and disables Save when unchanged", () => {
     setup();

@@ -36,7 +36,7 @@ export function useWatchSummary({
   const params = { days, limit, offset };
   return useQuery({
     queryKey: watchKeys.summary(params),
-    queryFn: () =>
+    queryFn: async () =>
       unwrap(api.GET("/api/v1/watches/summary", { params: { query: params } })),
     placeholderData: keepPreviousData,
   });

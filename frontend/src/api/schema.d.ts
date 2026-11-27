@@ -107,6 +107,23 @@ export interface paths {
         patch: operations["update_retailer_api_v1_admin_retailers__retailer_id__patch"];
         trace?: never;
     };
+    "/api/v1/admin/retailers/{retailer_id}/unblock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unblock Retailer */
+        post: operations["unblock_retailer_api_v1_admin_retailers__retailer_id__unblock_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/scrape-runs": {
         parameters: {
             query?: never;
@@ -463,6 +480,17 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Scrape Status
+             * @enum {string}
+             */
+            scrape_status: "ok" | "blocked" | "disallowed" | "fetch_failed" | "parse_failed";
+            /** Scrape Error Code */
+            scrape_error_code: string | null;
+            /** Scrape Error */
+            scrape_error: string | null;
+            /** Next Scrape At */
+            next_scrape_at: string | null;
         };
         /** ProductWithWatch */
         ProductWithWatch: {
@@ -486,6 +514,17 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Scrape Status
+             * @enum {string}
+             */
+            scrape_status: "ok" | "blocked" | "disallowed" | "fetch_failed" | "parse_failed";
+            /** Scrape Error Code */
+            scrape_error_code: string | null;
+            /** Scrape Error */
+            scrape_error: string | null;
+            /** Next Scrape At */
+            next_scrape_at: string | null;
             watch: components["schemas"]["WatchSummary"];
         };
         /** RetailerCreate */
@@ -535,6 +574,8 @@ export interface components {
             succeeded: number;
             /** Failed */
             failed: number;
+            /** Skipped */
+            skipped: number;
             /** Error Summary */
             error_summary: string | null;
         };
@@ -548,7 +589,7 @@ export interface components {
             /** Price */
             price: string;
             /** In Stock */
-            in_stock: boolean;
+            in_stock: boolean | null;
         };
         /** SparkPoint */
         SparkPoint: {
@@ -578,7 +619,7 @@ export interface components {
             /** Ma 30 */
             ma_30: number;
             /** In Stock */
-            in_stock: boolean;
+            in_stock: boolean | null;
         };
         /** TrendSparkline */
         TrendSparkline: {
@@ -679,6 +720,17 @@ export interface components {
             current_price: string | null;
             /** In Stock */
             in_stock: boolean | null;
+            /**
+             * Scrape Status
+             * @enum {string}
+             */
+            scrape_status: "ok" | "blocked" | "disallowed" | "fetch_failed" | "parse_failed";
+            /** Scrape Error Code */
+            scrape_error_code: string | null;
+            /** Scrape Error */
+            scrape_error: string | null;
+            /** Next Scrape At */
+            next_scrape_at: string | null;
         };
         /** WatchRead */
         WatchRead: {
@@ -766,6 +818,10 @@ export interface components {
             active: boolean;
             /** Rate Limit Seconds */
             rate_limit_seconds: number;
+            /** Blocked Until */
+            blocked_until: string | null;
+            /** Block Reason */
+            block_reason: string | null;
         };
         /** RetailerRead */
         app__schemas__product__RetailerRead: {
@@ -956,6 +1012,37 @@ export interface operations {
                 "application/json": components["schemas"]["RetailerUpdate"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["app__schemas__admin__RetailerRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unblock_retailer_api_v1_admin_retailers__retailer_id__unblock_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                retailer_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

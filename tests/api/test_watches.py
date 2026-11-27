@@ -82,6 +82,10 @@ def test_create(client, auth_headers, product):
         "url": "http://r.mock/1",
         "current_price": "10.00",
         "in_stock": True,
+        "scrape_status": "ok",
+        "scrape_error_code": None,
+        "scrape_error": None,
+        "next_scrape_at": None,
     }
 
 

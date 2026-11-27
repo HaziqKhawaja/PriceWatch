@@ -1,0 +1,4 @@
+{"id": 7002, "title": "Socks", "handle": "socks",
+ "variants": [
+  {"id": 42001, "title": "S", "price": 1200, "available": false, "sku": "SOCK-S"},
+  {"id": 42002, "title": "M", "price": 1200, "available": true, "sku": "SOCK-M"}]}

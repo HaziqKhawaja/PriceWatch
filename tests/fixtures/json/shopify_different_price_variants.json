@@ -1,0 +1,4 @@
+{"id": 7003, "title": "Hoodie", "handle": "hoodie",
+ "variants": [
+  {"id": 43001, "title": "S", "price": 4500, "available": true, "sku": ""},
+  {"id": 43002, "title": "XXL", "price": 4999, "available": false, "sku": "HOOD-XXL"}]}

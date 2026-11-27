@@ -5,6 +5,8 @@ export interface ApiError {
   status: number;
   message: string;
   fieldErrors: Record<string, string>;
+  /** Machine-readable code from a coded `{detail: {code, message}}` error (spec 16.7). */
+  code?: string;
 }
 
 interface ValidationItem {
@@ -19,8 +21,8 @@ function fallbackMessage(status: number): string {
 }
 
 /**
- * Normalise an error into { status, message, fieldErrors } (spec 5.6).
- * `error` is the parsed body from openapi-fetch (`{detail: string | [...]}`),
+ * Normalise an error into { status, message, fieldErrors, code? } (spec 5.6).
+ * `error` is the parsed body from openapi-fetch (`{detail: string | {code, message} | [...]}`),
  * a thrown error (network failure, status 0), or anything else.
  */
 export function parseApiError(error: unknown, status?: number): ApiError {
@@ -35,6 +37,18 @@ export function parseApiError(error: unknown, status?: number): ApiError {
 
   if (typeof detail === "string") {
     return { status: code, message: detail, fieldErrors: {} };
+  }
+
+  if (typeof detail === "object" && detail !== null && !Array.isArray(detail)) {
+    const { code: errCode, message } = detail as { code?: unknown; message?: unknown };
+    if (typeof message === "string" && message !== "") {
+      return {
+        status: code,
+        message,
+        fieldErrors: {},
+        ...(typeof errCode === "string" ? { code: errCode } : {}),
+      };
+    }
   }
 
   if (Array.isArray(detail)) {

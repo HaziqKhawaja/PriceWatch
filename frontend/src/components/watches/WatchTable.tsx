@@ -12,6 +12,7 @@ import {
 import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { StatusBadges } from "./StatusBadges";
+import { ScrapeStatusBadge } from "./ScrapeStatusBadge";
 import { StockBadge } from "./StockBadge";
 import type { SortKey, SortState } from "./sortWatches";
 import { TrendCell } from "./TrendCell";
@@ -102,7 +103,17 @@ export function WatchTable({ items, sort, onSort }: Props) {
                 <TrendCell watch={w} />
               </TableCell>
               <TableCell>
-                <StockBadge inStock={w.product.in_stock} />
+                <div className="flex flex-col items-start gap-1">
+                  <StockBadge
+                    inStock={w.product.in_stock}
+                    lastScrapedAt={w.last_scraped_at}
+                  />
+                  <ScrapeStatusBadge
+                    status={w.product.scrape_status}
+                    error={w.product.scrape_error}
+                    code={w.product.scrape_error_code}
+                  />
+                </div>
               </TableCell>
               <TableCell>
                 <StatusBadges watch={w} />

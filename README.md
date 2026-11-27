@@ -1,10 +1,11 @@
 # PriceWatch
 
-PriceWatch is an e-commerce price and stock tracker built with FastAPI, SQLAlchemy, Postgres, and Pandas. Users submit product URLs, a scheduler scrapes them periodically, and every scrape is stored as a price snapshot. The API exposes history, Pandas-computed trends, CSV export, and per-user watches that raise notifications (stored in the database and optionally POSTed to a webhook). A React web app (watchlist, price charts, alerts) sits on top of the API. v1 ships with three mock retailers so everything runs locally without touching real sites.
+PriceWatch is an e-commerce price and stock tracker built with FastAPI, SQLAlchemy, Postgres, and Pandas. Users submit product URLs, a scheduler scrapes them periodically, and every scrape is stored as a price snapshot. The API exposes history, Pandas-computed trends, CSV export, and per-user watches that raise notifications (stored in the database and optionally POSTed to a webhook). A React web app (watchlist, price charts, alerts) sits on top of the API. It ships with three mock retailers so everything runs locally without touching real sites, and can also track real stores politely (see [Supported stores](#supported-stores)).
 
 ## Features
 
-- Scheduled scraping (APScheduler, in-process) of three mock retailers with different markup styles.
+- Scheduled scraping (APScheduler, in-process) of three mock retailers with different markup styles, plus real stores: Shopify, Best Buy (API), any page with schema.org Product data, and best-effort Walmart and Target.
+- Polite by design: obeys robots.txt, honest User-Agent, per-site rate limits, and backs off or stops when a site refuses.
 - Retries with exponential backoff (1s, 2s, 4s), per-retailer rate limiting, and tracked scrape runs.
 - Pandas analytics: outlier filtering, daily resampling, 7/30-day moving averages, summary stats.
 - Alerts: price-below-target and restock notifications, stored in the DB and optionally delivered to a webhook.
@@ -67,6 +68,37 @@ Adding a product that already exists reuses it and returns your existing watch, 
 
 Admin routes need the seeded admin account: log in with `ADMIN_EMAIL` as the username.
 
+## Supported stores
+
+When you add a URL, the first matching strategy handles it:
+
+| Store | How | Notes |
+|-------|-----|-------|
+| Mock stores (`shopalpha`, `betamart`, `gammagoods`) | Per-store parsers | Development and tests only |
+| Best Buy | Official Products API | Needs `BESTBUY_API_KEY`; otherwise rejected with `api_key_required` |
+| Amazon | None | Recognized but always rejected (`api_key_required`); Amazon pages are never scraped |
+| Walmart, Target | HTML (JSON-LD, embedded JSON) | Best effort; expect frequent `blocked` status |
+| Shopify stores | `/products/<handle>.js`, detected automatically | Pick a variant on the store page and paste that URL if prices differ |
+| Any other site | schema.org `Product` data (JSON-LD or microdata) | A single USD price is required |
+
+Prices must be in USD. A page that can't be read confidently is rejected with a specific reason instead of saving a possibly wrong price. If a store doesn't publish stock data, the price is tracked with unknown stock and restock alerts are unavailable for that product.
+
+Try a URL without saving anything: `make check-url URL=https://store.example/products/thing`.
+
+### Responsible scraping
+
+PriceWatch only fetches product pages that users added, plus each site's `robots.txt`; it never crawls or follows links. It obeys robots.txt strictly (no override), sends an honest `User-Agent` that links to [docs/bot.md](docs/bot.md), spaces requests at least 5s apart per site (more if `Crawl-delay` says so), backs off on HTTP 429, and stops for a week on 403 or CAPTCHA pages (a retailer cooldown that an admin can clear with the unblock endpoint). It never uses proxies, headless browsers, or CAPTCHA solving. Some stores' terms forbid automated access even where robots.txt allows it; PriceWatch is designed for personal use at small scale, not as a public service against real retailers.
+
+### Best Buy API key
+
+1. Go to https://developer.bestbuy.com and choose **Get API Key**.
+2. Create an account and accept the terms.
+3. Verify your email address.
+4. Copy the key from your dashboard into `BESTBUY_API_KEY` in `.env`.
+5. Apply it with `docker compose up -d api`.
+
+Approval can take some time, and personal email domains have reportedly been refused, so a work or custom-domain address may be needed. The key is never logged or shown in error messages.
+
 ## Endpoints
 
 `GET /health` is outside the `/api/v1` prefix. List endpoints take `limit` (default 50, max 200) and `offset` and return `{items, total, limit, offset}`.
@@ -89,13 +121,14 @@ Admin routes need the seeded admin account: log in with `ADMIN_EMAIL` as the use
 | DELETE | `/api/v1/watches/{id}` | user | Delete a watch (owner only) |
 | GET | `/api/v1/notifications` | user | Your notifications (`unread=true` filter) |
 | POST | `/api/v1/notifications/{id}/read` | user | Mark read (owner only) |
-| GET | `/api/v1/admin/retailers` | admin | List retailers |
+| GET | `/api/v1/admin/retailers` | admin | List retailers (with cooldown state: `blocked_until`, `block_reason`) |
+| POST | `/api/v1/admin/retailers/{id}/unblock` | admin | Clear a retailer's block cooldown |
 | POST | `/api/v1/admin/retailers` | admin | Create a retailer |
 | PATCH | `/api/v1/admin/retailers/{id}` | admin | Update retailer (`active`, `rate_limit_seconds`, ...) |
 | POST | `/api/v1/admin/scrape-runs` | admin | Trigger a scrape run now (202) |
 | GET | `/api/v1/admin/scrape-runs` | admin | List past runs |
 
-Errors return `{"detail": ...}`: 400 unsupported retailer, 401 bad or missing token, 403 non-admin, 404 not found or not yours, 409 duplicate, 502 product page could not be fetched or parsed.
+Errors return `{"detail": ...}`: 401 bad or missing token, 403 non-admin, 404 not found or not yours, 409 duplicate. `POST /products` failures use an object detail, `{"detail": {"code": "...", "message": "..."}}`: status 400 for problems you can act on (`invalid_url`, `unsafe_url`, `api_key_required`, `disallowed_by_robots`, `no_product_data`, `no_price`, `ambiguous_price`, `variant_required`, `unsupported_currency`, `offsite_redirect`, `unsupported_retailer`) and 502 for upstream failures (`blocked`, `fetch_failed`).
 
 ## Configuration
 
@@ -109,7 +142,8 @@ Loaded from the environment (and `.env`) by `app/config.py`. Defaults below are 
 | `JWT_EXPIRE_MINUTES` | `60` | Token lifetime; cookie sessions renew themselves while in use |
 | `SESSION_MAX_HOURS` | `168` | Absolute cookie-session lifetime; sliding renewal stops after this |
 | `COOKIE_SECURE` | `false` | Adds `Secure` to session cookies; must be `true` behind HTTPS |
-| `SCRAPE_INTERVAL_MINUTES` | `60` | Scheduler interval |
+| `SCRAPE_INTERVAL_MINUTES` | `360` | Base interval between scrapes of one product |
+| `BESTBUY_API_KEY` | empty | Enables Best Buy support (see [Best Buy API key](#best-buy-api-key)) |
 | `SCHEDULER_ENABLED` | `true` | Set `false` to disable the scheduler (tests and CI do) |
 | `SCRAPER_TIMEOUT_SECONDS` | `10` | HTTP timeout per scrape |
 | `SCRAPER_MAX_RETRIES` | `3` | Retries on network errors and 5xx |
@@ -143,7 +177,7 @@ tests/           pytest suite
 
 **Mock retailers.** One container on port 8080 serves all three stores. The store is chosen from the `Host` header (`shopalpha.mock`, `betamart.mock`, `gammagoods.mock` are Compose aliases). Each store uses a different markup style: ShopAlpha embeds JSON-LD, BetaMart uses `data-*` attributes, GammaGoods uses plain CSS classes. Each has a matching scraper in `app/scrapers/`.
 
-**Scheduler and scraping.** Every `SCRAPE_INTERVAL_MINUTES` the job scrapes all products of active retailers. Each product scrape fetches the page (retrying with backoff), parses it, inserts a snapshot, updates the product's current price and stock, and evaluates watches. Requests per domain are spaced by `retailers.rate_limit_seconds`. Each run is recorded in `scrape_runs` (attempted, succeeded, failed counts); a failure on one product does not abort the run.
+**Scheduler and scraping.** The scheduler scrapes each product about every `SCRAPE_INTERVAL_MINUTES`, skipping retailers that are inactive, in cooldown, or disallowed by robots.txt (counted as `skipped` in the run). Each product scrape fetches the page (retrying with backoff), parses it, inserts a snapshot, updates the product's current price and stock, and evaluates watches. Requests per domain are spaced by `retailers.rate_limit_seconds`. Each run is recorded in `scrape_runs` (attempted, succeeded, failed counts); a failure on one product does not abort the run.
 
 **Analytics** (`app/services/analytics.py`, pure functions over a DataFrame): outlier filter (drop price <= 0; with 8 or more points also drop IQR outliers) then daily resample (last price per day, forward-filled) then 7- and 30-day moving averages then stats (current, min, max, mean, pct_change, all-time-low flag, vs 30-day average).
 
@@ -210,6 +244,7 @@ Everything runs in Docker; no local Python setup is needed.
 | `make migrate` | `alembic upgrade head` |
 | `make lint` | `ruff check .` |
 | `make test` | Start `db-test` (Postgres 16, tmpfs) and run pytest; coverage must be at least 85% |
+| `make check-url URL=<url>` | Show how PriceWatch would handle one product URL: strategy, robots.txt decision, crawl delay, and the parsed price/stock/title or the rejection code. One page request, no database writes |
 | `make openapi` | Write the API's OpenAPI schema to `frontend/openapi.json` |
 
 Frontend commands are listed under [Frontend](#frontend).
@@ -232,6 +267,8 @@ From SPEC.md section 15:
 - Webhooks are not retried and payloads are not signed.
 - No snapshot retention or partitioning yet.
 - USD only; no email alerts.
-- Real retailer adapters would need robots.txt/ToS compliance and anti-bot handling.
+- Big retailers block bots; Amazon is unsupported without official API access, and Walmart and Target often end up `blocked`. That is the intended outcome of the polite policy.
+- Some stores publish no stock data; their products have unknown stock and no restock alerts.
+- JavaScript-rendered prices are unsupported.
 - The scheduler is in-process, so multiple API replicas would run duplicate jobs.
 - Set a real `JWT_SECRET` and admin password outside local dev.

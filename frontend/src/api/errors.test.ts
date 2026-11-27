@@ -36,6 +36,28 @@ describe("parseApiError", () => {
     expect(parseApiError(undefined, 0).message).toBe(NETWORK_ERROR_MESSAGE);
   });
 
+  it("handles coded object detail (spec 16.7)", () => {
+    expect(
+      parseApiError({ detail: { code: "no_price", message: "No price found." } }, 400),
+    ).toEqual({
+      status: 400,
+      message: "No price found.",
+      fieldErrors: {},
+      code: "no_price",
+    });
+  });
+
+  it("keeps the message of an object detail without a code, and ignores one without a message", () => {
+    expect(parseApiError({ detail: { message: "Only text" } }, 502)).toEqual({
+      status: 502,
+      message: "Only text",
+      fieldErrors: {},
+    });
+    expect(parseApiError({ detail: { code: "x" } }, 404).message).toBe(
+      "Request failed (404).",
+    );
+  });
+
   it("falls back for unknown bodies", () => {
     expect(parseApiError(null, 404).message).toBe("Request failed (404).");
     expect(parseApiError("oops", 500).message).toMatch(/went wrong/);

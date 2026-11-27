@@ -147,6 +147,9 @@ export function ProductPage() {
           onOpenChange={setSheetOpen}
           productTitle={product.data.title}
           productId={productId}
+          stockUnknown={
+            product.data.in_stock === null && Boolean(product.data.last_scraped_at)
+          }
           watch={watch}
           onDeleted={() => navigate("/")}
         />

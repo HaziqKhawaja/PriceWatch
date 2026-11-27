@@ -981,6 +981,8 @@ A response counts as **blocked** if any of these is true:
 - the status is 503 and the body contains a known challenge marker
 - the response is 200 but the body matches a known CAPTCHA or bot-wall signature (a small list in `app/scrapers/blockwall.py`, e.g. Amazon "Robot Check", PerimeterX `px-captcha`, Cloudflare `cf-chl-`, Akamai "Access Denied")
 
+Signatures are split into strong and weak. Strong ones (e.g. PerimeterX `px-captcha`, Cloudflare `cf-chl-`, Amazon's bot-support email, Akamai "Access Denied" + "Reference #") always count. Weak ones (`g-recaptcha`, `h-captcha`, Cloudflare's `challenge-platform` script, the phrase "robot check") also appear on real product pages, in review and newsletter forms, so they count only on pages under 150 KB that contain no schema.org `Product`/`ProductGroup` data. Real challenge pages are small; real product pages are often over 1 MB.
+
 A blocked response puts the **whole retailer** in cooldown:
 
 - `retailers.blocked_until = now + BLOCK_COOLDOWN_DAYS` (default 7) and `block_reason` is set.
@@ -1028,7 +1030,7 @@ No regex or price-text heuristics are used outside structured data.
   - a `powered-by: Shopify` or `x-shopid` response header
   - `cdn.shopify.com` assets in the page
   - a `/products/<handle>` path
-- **Data:** `GET <origin>/products/<handle>.js`. The robots.txt check applies to this URL as well. Prices are in cents.
+- **Data:** `GET <origin>/products/<handle>.js`. The robots.txt check applies to this URL as well. Prices are in cents. Stores serve it as `text/javascript`, so JSON fetches accept JavaScript content types too.
 - **Variant:**
   - If the URL has `?variant=<id>`, that variant is tracked.
   - Otherwise, if the product has one variant, or all its variants have the same price, that price is tracked; in stock means any variant is available.
@@ -1049,6 +1051,8 @@ No regex or price-text heuristics are used outside structured data.
 - After each attempt, `next_scrape_at = now + SCRAPE_INTERVAL_MINUTES ± SCRAPE_JITTER_PERCENT`. The interval default changes from 60 to **360** minutes and the jitter is ±10%, so requests spread out instead of all firing on the hour.
 - After a failure (`fetch_failed` or `parse_failed`), the interval doubles for each consecutive failure, capped at 7 days. A success resets it.
 - Products are skipped, and counted as `skipped` in the run, if their retailer is in cooldown, the retailer is inactive, or robots.txt disallows them.
+- A tick with no due product (on an active retailer that isn't in cooldown) creates no `scrape_runs` row.
+- A manual admin run (`POST /admin/scrape-runs`) scrapes every product, due or not, but still respects cooldowns, robots.txt and rate limits.
 - Products are never deleted automatically.
 
 ### 16.6 Bot information page (`docs/bot.md`)
@@ -1069,6 +1073,8 @@ The README gains a short "Responsible scraping" section that summarizes 16.1 and
 
 ### 16.7 Add-product errors
 
+Before matching, the URL is normalized as in section 5 and the tracking parameters `utm_*`, `fbclid`, `gclid`, `ref`, `ref_` and `tag` are dropped (other parameters, such as Shopify's `variant`, are kept), so the same product pasted from different links is deduplicated. A `not_found` or `rate_limited` fetch is reported to the user as `fetch_failed`.
+
 `POST /products` failures keep their status codes (400 for problems the user can act on, 502 for upstream failures). For these errors `detail` becomes an object instead of a string. This is an intentional exception to the convention in 9.1.
 
 ```json
@@ -1087,6 +1093,7 @@ The README gains a short "Responsible scraping" section that summarizes 16.1 and
 | `unsupported_currency` | 400 | The price is not in USD. |
 | `no_price` | 400 | Product data (and possibly stock status) was found, but no usable price. |
 | `offsite_redirect` | 400 | The URL redirects to a different site. |
+| `unsupported_retailer` | 400 | The store exists in PriceWatch but an admin has disabled it. |
 | `blocked` | 502 | The site refused PriceWatch (403 or CAPTCHA), or the retailer is in cooldown. |
 | `fetch_failed` | 502 | Network error, timeout, 5xx after retries, or 404. |
 
@@ -1116,7 +1123,8 @@ API:
 
 - `GET /products` and `GET /products/{id}` return `scrape_status`, `scrape_error_code`, `scrape_error`, `next_scrape_at`.
 - `GET /admin/retailers` lists retailers with cooldown state. `POST /admin/retailers/{id}/unblock` clears `blocked_until` (admin only).
-- `POST /admin/scrape-runs` (manual run) respects cooldowns and robots.txt like the scheduler does.
+- `POST /admin/scrape-runs` (manual run) scrapes all products and respects cooldowns and robots.txt like the scheduler does.
+- `ScrapeRunRead` gains `skipped`.
 
 Frontend:
 

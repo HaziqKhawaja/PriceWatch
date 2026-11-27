@@ -71,3 +71,21 @@ def test_only_first_200kb_inspected():
 def test_robot_check_phrase_on_product_page_is_not_a_block():
     body = '<script type="application/ld+json">{"@type": "Product"}</script><p>Robot check kit</p>'
     assert detect_block(200, {}, body) is None
+
+
+def test_large_product_page_with_captcha_scripts_early_is_not_blocked():
+    # Real Shopify pages are 1MB+ with review/newsletter CAPTCHAs near the top and the
+    # JSON-LD far below the inspected prefix.
+    body = '<div class="g-recaptcha h-captcha"></div>' + "x" * 300_000
+    body += '<script type="application/ld+json">{"@type": "Product"}</script>'
+    assert detect_block(200, {}, body) is None
+
+
+def test_weak_markers_ignored_on_large_pages_without_product_data():
+    body = '<div class="g-recaptcha"></div>' + "x" * 200_000
+    assert detect_block(200, {}, body) is None
+
+
+def test_product_group_counts_as_product_data():
+    body = '<div class="h-captcha"></div><script>{"@type": "ProductGroup"}</script>'
+    assert detect_block(200, {}, body) is None

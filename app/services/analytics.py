@@ -28,21 +28,21 @@ def _empty_frame() -> pd.DataFrame:
         {
             "scraped_at": pd.Series(dtype="datetime64[ns, UTC]"),
             "price": pd.Series(dtype="float64"),
-            "in_stock": pd.Series(dtype="bool"),
+            "in_stock": pd.Series(dtype="boolean"),
         }
     )
 
 
 def snapshots_to_frame(
-    rows: Iterable[tuple[datetime, Decimal | float, bool]],
+    rows: Iterable[tuple[datetime, Decimal | float, bool | None]],
 ) -> pd.DataFrame:
-    data = [(ts, float(price), bool(stock)) for ts, price, stock in rows]
+    data = [(ts, float(price), None if stock is None else bool(stock)) for ts, price, stock in rows]
     if not data:
         return _empty_frame()
     df = pd.DataFrame(data, columns=COLUMNS)
     df["scraped_at"] = pd.to_datetime(df["scraped_at"], utc=True)
     df["price"] = df["price"].astype("float64")
-    df["in_stock"] = df["in_stock"].astype(bool)
+    df["in_stock"] = df["in_stock"].astype("boolean")  # null = store publishes no stock
     return df.sort_values("scraped_at", kind="stable").reset_index(drop=True)
 
 
@@ -62,13 +62,15 @@ def resample_daily(df: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame(
             {
                 "price": pd.Series(dtype="float64", index=index),
-                "in_stock": pd.Series(dtype="bool", index=index),
+                "in_stock": pd.Series(dtype="boolean", index=index),
             }
         )
     indexed = df.set_index("scraped_at").sort_index()
     price = indexed["price"].resample("1D").last().ffill()
-    stock = indexed["in_stock"].astype("float64").resample("1D").last().ffill()
-    daily = pd.DataFrame({"price": price, "in_stock": stock.astype(bool)})
+    # Forward-fill over known values only: a day of null scrapes keeps the last known stock;
+    # null remains where stock was never known.
+    stock = indexed["in_stock"].astype("Float64").resample("1D").last().ffill()
+    daily = pd.DataFrame({"price": price, "in_stock": stock.astype("boolean")})
     daily.index.name = "date"
     return daily
 
@@ -134,7 +136,7 @@ def build_trends(
     series["date"] = series["date"].dt.date
     for col in ("price", "ma_7", "ma_30"):
         series[col] = series[col].round(2)
-    series["in_stock"] = series["in_stock"].astype(bool)
+    series["in_stock"] = series["in_stock"].astype(object).where(series["in_stock"].notna(), None)
     return TrendsResult(series=series[SERIES_COLUMNS].reset_index(drop=True), stats=stats)
 
 

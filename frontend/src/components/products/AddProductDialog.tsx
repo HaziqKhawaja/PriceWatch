@@ -21,6 +21,8 @@ import { Label } from "@/components/ui/label";
 
 export const INVALID_URL_MESSAGE =
   "Enter a full product URL starting with http:// or https://";
+export const UNKNOWN_STOCK_NOTE =
+  "Price tracked. This store doesn't publish stock data, so restock alerts aren't available.";
 export const SCRAPE_FAILED_MESSAGE = "Couldn't fetch that product right now.";
 
 function isHttpUrl(value: string): boolean {
@@ -87,11 +89,14 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
       return; // other errors are rendered from the mutation state
     }
     const { product, created } = result;
-    toast.success(
-      created
-        ? `Now watching ${product.title}`
-        : `Added ${product.title} to your watchlist`,
-    );
+    const message = created
+      ? `Now watching ${product.title}`
+      : `Added ${product.title} to your watchlist`;
+    if (product.in_stock === null) {
+      toast.success(message, { description: UNKNOWN_STOCK_NOTE });
+    } else {
+      toast.success(message);
+    }
     onOpenChange(false);
     reset({ url: "" });
     navigate(`/products/${product.id}`);
@@ -100,7 +105,9 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
   const error = addProduct.error;
   const status = error?.status;
   const showAlert = error != null && status !== 422;
-  const alertMessage = status === 502 ? SCRAPE_FAILED_MESSAGE : error?.message;
+  // Coded errors (spec 16.7) carry a user-facing message; only uncoded 502s get the generic one.
+  const alertMessage =
+    status === 502 && !error?.code ? SCRAPE_FAILED_MESSAGE : error?.message;
   const urlError = errors.url?.message;
 
   return (

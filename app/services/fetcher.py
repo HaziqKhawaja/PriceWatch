@@ -1,6 +1,7 @@
 """Polite HTTP fetching for product pages: SSRF-pinned, robots-aware, rate-limited."""
 
 import logging
+import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -39,6 +40,14 @@ CHUNK_BYTES = 64 * 1024
 ACCEPT = "text/html,application/xhtml+xml,application/json;q=0.9"
 
 
+_API_KEY = re.compile(r"(api[_-]?key=)[^&\s'\"]+", re.IGNORECASE)
+
+
+def redact(text: str) -> str:
+    """Hide API keys (apiKey=...) in URLs before they reach logs, errors or the database."""
+    return _API_KEY.sub(r"\1***", text)
+
+
 class FetchError(Exception):
     """A page could not be fetched. `code` says why; str(exc) is a short message."""
 
@@ -50,7 +59,7 @@ class FetchError(Exception):
         retry_after: float | None = None,
         block_reason: str | None = None,
     ):
-        super().__init__(message)
+        super().__init__(redact(message))
         self.code = code
         self.retry_after = retry_after
         self.block_reason = block_reason
@@ -196,7 +205,9 @@ def _classify(
     if not 200 <= status < 300:
         raise FetchError("fetch_failed", f"HTTP {status} fetching {url}")
     ctype = response.headers.get("content-type")
-    if ctype is not None and expect not in ctype.lower():
+    # Shopify serves its JSON product endpoint (/products/<handle>.js) as text/javascript.
+    accepted = ("html",) if expect == "html" else ("json", "javascript")
+    if ctype is not None and not any(kind in ctype.lower() for kind in accepted):
         raise FetchError("fetch_failed", f"Unexpected content type {ctype!r} fetching {url}")
     return FetchResponse(url=url, status=status, headers=response.headers, text=text)
 
@@ -236,7 +247,7 @@ def _get_hop(url: str, domain: str, spacing: float, expect: str) -> FetchRespons
         delay = 2**attempt
         logger.warning(
             "Fetch failed (%s); retry %d/%d in %ds",
-            error,
+            redact(error),
             attempt + 1,
             settings.SCRAPER_MAX_RETRIES,
             delay,

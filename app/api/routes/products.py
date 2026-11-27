@@ -7,11 +7,7 @@ from app.api.deps import CurrentUser, DbSession
 from app.models import Product, Retailer
 from app.schemas.common import Page
 from app.schemas.product import ProductCreate, ProductRead, ProductWithWatch
-from app.services.products import (
-    ScrapeFailedError,
-    UnsupportedRetailerError,
-    add_product_for_user,
-)
+from app.services.products import AddProductError, add_product_for_user
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -20,11 +16,10 @@ router = APIRouter(prefix="/products", tags=["products"])
 def create_product(payload: ProductCreate, db: DbSession, user: CurrentUser, response: Response):
     try:
         product, watch, created = add_product_for_user(db, user, payload.url)
-    except UnsupportedRetailerError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
-    except ScrapeFailedError:
+    except AddProductError as exc:
+        # Intentional exception to string details: clients get a stable code (spec 16.7).
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail="Failed to scrape product"
+            status_code=exc.status, detail={"code": exc.code, "message": exc.message}
         ) from None
     if not created:
         response.status_code = status.HTTP_200_OK

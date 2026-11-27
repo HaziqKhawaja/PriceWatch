@@ -35,7 +35,7 @@ def test_snapshots_to_frame_dtypes_and_sorting():
     assert list(df.columns) == COLUMNS
     assert str(df["scraped_at"].dtype) == "datetime64[ns, UTC]"
     assert df["price"].dtype == "float64"
-    assert df["in_stock"].dtype == "bool"
+    assert df["in_stock"].dtype == "boolean"
     assert df["price"].tolist() == [10.0, 20.0, 30.5]
     assert df["in_stock"].tolist() == [True, True, False]
 
@@ -46,7 +46,7 @@ def test_snapshots_to_frame_empty():
     assert list(df.columns) == COLUMNS
     assert str(df["scraped_at"].dtype) == "datetime64[ns, UTC]"
     assert df["price"].dtype == "float64"
-    assert df["in_stock"].dtype == "bool"
+    assert df["in_stock"].dtype == "boolean"
 
 
 def test_filter_outliers_drops_nonpositive_and_nan():
@@ -80,7 +80,7 @@ def test_resample_last_of_day_and_ffill_gap():
     assert len(daily) == 4
     assert daily["price"].tolist() == [12.0, 12.0, 12.0, 9.0]
     assert daily["in_stock"].tolist() == [False, False, False, True]
-    assert daily["in_stock"].dtype == "bool"
+    assert daily["in_stock"].dtype == "boolean"
     assert daily.index[0] == pd.Timestamp("2026-03-01", tz="UTC")
     assert daily.index[-1] == pd.Timestamp("2026-03-04", tz="UTC")
 
@@ -205,7 +205,7 @@ def test_build_trends_series_types_and_rounding():
     history = frame([10.123, 10.456, 10.789])
     series = build_trends(history, days=90, now=ts(3, 12)).series
     assert series["price"].tolist() == [10.12, 10.46, 10.79]
-    assert series["in_stock"].dtype == "bool"
+    assert series["in_stock"].tolist() == [True, True, True]
     assert isinstance(series["date"].iloc[0], date)
 
 
@@ -251,3 +251,35 @@ def test_build_sparkline_empty_and_single():
     assert len(single["points"]) == 1
     assert single["pct_change"] is None
     assert single["is_all_time_low"] is True
+
+
+def test_snapshots_to_frame_keeps_null_stock():
+    df = snapshots_to_frame([(ts(1), 10, None), (ts(2), 11, True)])
+    assert df["in_stock"].isna().tolist() == [True, False]
+    assert df["in_stock"].dtype == "boolean"
+
+
+def test_resample_forward_fills_known_stock_only():
+    rows = [
+        (ts(1), 10.0, None),  # never known yet
+        (ts(2), 10.0, False),
+        (ts(3), 10.0, None),  # unknown: keeps the last known value
+        (ts(4, 8), 10.0, True),
+        (ts(4, 20), 10.0, None),  # last of day is unknown: day still resolves to True
+    ]
+    daily = resample_daily(snapshots_to_frame(rows))
+    assert daily["in_stock"].isna().tolist() == [True, False, False, False]
+    assert daily["in_stock"].tolist()[1:] == [False, False, True]
+
+
+def test_build_trends_series_has_null_stock_as_none():
+    history = snapshots_to_frame([(ts(1), 10.0, None), (ts(2), 11.0, True), (ts(3), 12.0, None)])
+    series = build_trends(history, days=90, now=ts(3, 12)).series
+    assert series["in_stock"].tolist() == [None, True, True]
+    assert build_trends(history, days=90, now=ts(3, 12)).stats["current"] == 12.0
+
+
+def test_build_trends_all_unknown_stock():
+    history = snapshots_to_frame([(ts(1), 10.0, None), (ts(2), 11.0, None)])
+    series = build_trends(history, days=90, now=ts(2, 12)).series
+    assert series["in_stock"].tolist() == [None, None]

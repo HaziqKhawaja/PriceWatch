@@ -49,6 +49,8 @@ export type EditWatchSheetProps = {
   /** edit mode when a watch is given; create mode (POST) when null */
   watch: Watch | null;
   productId: number;
+  /** true when the product was scraped but the store publishes no stock data: restock alerts are unavailable */
+  stockUnknown?: boolean;
   /** called after a successful delete (product page navigates to "/") */
   onDeleted?: () => void;
 };
@@ -59,6 +61,7 @@ export function EditWatchSheet({
   productTitle,
   watch,
   productId,
+  stockUnknown = false,
   onDeleted,
 }: EditWatchSheetProps) {
   const isEdit = watch !== null;
@@ -221,7 +224,9 @@ export function EditWatchSheet({
               <div className="space-y-1">
                 <Label htmlFor="watch-restock">Restock alerts</Label>
                 <p id="watch-restock-help" className="text-sm text-muted-foreground">
-                  Alert me when it comes back in stock
+                  {stockUnknown
+                    ? "Unavailable: this store doesn't publish stock data."
+                    : "Alert me when it comes back in stock"}
                 </p>
               </div>
               <Controller
@@ -232,6 +237,7 @@ export function EditWatchSheet({
                     id="watch-restock"
                     aria-describedby="watch-restock-help"
                     checked={field.value}
+                    disabled={stockUnknown}
                     onCheckedChange={field.onChange}
                   />
                 )}

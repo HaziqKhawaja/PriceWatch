@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     SCRAPER_ALLOWED_HOSTS: str = ""
     ROBOTS_CACHE_HOURS: int = 24
     BLOCK_COOLDOWN_DAYS: int = 7
+    # Enables the Best Buy Products API strategy; empty = Best Buy URLs are rejected.
+    BESTBUY_API_KEY: str = ""
     ADMIN_EMAIL: str | None = None
     ADMIN_PASSWORD: str | None = None
     LOG_LEVEL: str = "INFO"

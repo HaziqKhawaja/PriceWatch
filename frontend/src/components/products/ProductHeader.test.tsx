@@ -14,6 +14,10 @@ const product: Product = {
   external_id: "3",
   current_price: "39.99",
   in_stock: true,
+  scrape_status: "ok",
+  scrape_error_code: null,
+  scrape_error: null,
+  next_scrape_at: null,
   last_scraped_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
   created_at: new Date().toISOString(),
 } as Product;
@@ -60,6 +64,28 @@ describe("ProductHeader", () => {
     expect(screen.getByTestId("current-price")).toHaveTextContent("—");
     expect(screen.getByText("Not checked yet")).toBeInTheDocument();
     expect(screen.getByText("Unknown")).toBeInTheDocument();
+  });
+
+  it("shows Stock unknown once scraped with null stock", () => {
+    renderHeader({ ...product, in_stock: null });
+    expect(screen.getByText("Stock unknown")).toBeInTheDocument();
+    expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
+  });
+
+  it("shows a scrape status badge only when the status is not ok", () => {
+    renderHeader({
+      ...product,
+      scrape_status: "disallowed",
+      scrape_error_code: "disallowed_by_robots",
+      scrape_error: "robots.txt disallows this URL",
+    });
+    expect(screen.getByText("Disallowed by robots.txt")).toBeInTheDocument();
+  });
+
+  it("hides the scrape status badge when ok", () => {
+    renderHeader(product);
+    expect(screen.queryByText("Fetch failing")).not.toBeInTheDocument();
+    expect(screen.queryByText("Blocked by site")).not.toBeInTheDocument();
   });
 
   it("shows the absolute time in a tooltip on focus", async () => {

@@ -10,7 +10,7 @@ class SnapshotRead(BaseModel):
 
     scraped_at: datetime
     price: Money
-    in_stock: bool
+    in_stock: bool | None
 
 
 class TrendPoint(BaseModel):
@@ -18,7 +18,7 @@ class TrendPoint(BaseModel):
     price: float
     ma_7: float
     ma_30: float
-    in_stock: bool
+    in_stock: bool | None
 
 
 class TrendStats(BaseModel):

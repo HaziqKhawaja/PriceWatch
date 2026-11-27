@@ -2,15 +2,17 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import ScrapeRun
+from app.models import Retailer, ScrapeRun
 
 BASE = "/api/v1/admin"
 ROUTES = [
     ("get", f"{BASE}/retailers", None),
     ("post", f"{BASE}/retailers", {"name": "X", "domain": "x.mock", "scraper_key": "shopalpha"}),
     ("patch", f"{BASE}/retailers/1", {"active": False}),
+    ("post", f"{BASE}/retailers/1/unblock", None),
     ("post", f"{BASE}/scrape-runs", None),
     ("get", f"{BASE}/scrape-runs", None),
 ]
@@ -45,8 +47,24 @@ def test_list_retailers(client: TestClient, admin_headers, seed_retailers):
     resp = client.get(f"{BASE}/retailers", headers=admin_headers)
     assert resp.status_code == 200
     items = resp.json()
-    assert [r["scraper_key"] for r in items] == ["shopalpha", "betamart", "gammagoods"]
-    assert set(items[0]) == {"id", "name", "domain", "scraper_key", "active", "rate_limit_seconds"}
+    assert [r["scraper_key"] for r in items][:3] == ["shopalpha", "betamart", "gammagoods"]
+    assert {r["domain"] for r in items} >= {
+        "bestbuy.com",
+        "amazon.com",
+        "walmart.com",
+        "target.com",
+    }
+    assert set(items[0]) == {
+        "id",
+        "name",
+        "domain",
+        "scraper_key",
+        "active",
+        "rate_limit_seconds",
+        "blocked_until",
+        "block_reason",
+    }
+    assert items[0]["blocked_until"] is None and items[0]["block_reason"] is None
 
 
 def test_create_retailer(client: TestClient, admin_headers):
@@ -158,3 +176,33 @@ def test_create_retailer_race_integrity_error_returns_409(
     resp = client.post(f"{BASE}/retailers", json=body, headers=admin_headers)
     assert resp.status_code == 409
     assert resp.json()["detail"] == "Retailer domain already exists"
+
+
+def test_unblock_retailer(client: TestClient, admin_headers, seed_retailers, db_session):
+    retailer = db_session.scalar(select(Retailer).where(Retailer.domain == "shopalpha.mock"))
+    retailer.blocked_until = datetime.now(UTC) + timedelta(days=3)
+    retailer.block_reason = "403"
+    db_session.commit()
+    listed = client.get(f"{BASE}/retailers", headers=admin_headers).json()[0]
+    assert listed["blocked_until"] is not None and listed["block_reason"] == "403"
+    resp = client.post(f"{BASE}/retailers/{retailer.id}/unblock", headers=admin_headers)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["blocked_until"] is None and body["block_reason"] is None
+    assert body["domain"] == "shopalpha.mock"
+    db_session.refresh(retailer)
+    assert retailer.blocked_until is None and retailer.block_reason is None
+
+
+def test_unblock_retailer_not_found_and_auth(client: TestClient, admin_headers, auth_headers):
+    resp = client.post(f"{BASE}/retailers/999999/unblock", headers=admin_headers)
+    assert resp.status_code == 404
+    assert client.post(f"{BASE}/retailers/1/unblock", headers=auth_headers).status_code == 403
+    assert client.post(f"{BASE}/retailers/1/unblock").status_code == 401
+
+
+def test_scrape_run_read_has_skipped(client: TestClient, admin_headers, db_session):
+    db_session.add(ScrapeRun(started_at=datetime.now(UTC), skipped=4))
+    db_session.commit()
+    items = client.get(f"{BASE}/scrape-runs", headers=admin_headers).json()["items"]
+    assert items[0]["skipped"] == 4

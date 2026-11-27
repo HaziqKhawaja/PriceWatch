@@ -12,6 +12,7 @@ import { watchKeys } from "./watches";
 
 export type Product = components["schemas"]["ProductRead"];
 export type ProductWithWatch = components["schemas"]["ProductWithWatch"];
+export type ScrapeStatus = Product["scrape_status"];
 
 export interface AddProductResult {
   product: ProductWithWatch;
@@ -46,7 +47,7 @@ async function addProduct(url: string): Promise<AddProductResult> {
   return { product: data, created: response.status === 201 };
 }
 
-/** POST /products (scrapes synchronously). Errors: 400 unsupported retailer, 422 bad URL, 502 scrape failed. */
+/** POST /products (scrapes synchronously). Errors carry a `code` (spec 16.7): 400 for URLs the user can fix, 502 when the store failed or refused. */
 export function useAddProduct() {
   const queryClient = useQueryClient();
   return useMutation<AddProductResult, ApiRequestError, string>({

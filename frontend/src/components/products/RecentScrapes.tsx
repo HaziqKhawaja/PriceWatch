@@ -77,7 +77,11 @@ export function RecentScrapes({ productId }: { productId: number }) {
                           {formatMoney(s.price)}
                         </TableCell>
                         <TableCell>
-                          <StockBadge inStock={s.in_stock} />
+                          {s.in_stock === null ? (
+                            <span className="text-muted-foreground">Unknown</span>
+                          ) : (
+                            <StockBadge inStock={s.in_stock} />
+                          )}
                         </TableCell>
                       </TableRow>
                     ))}

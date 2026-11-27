@@ -62,6 +62,26 @@ describe("RecentScrapes", () => {
     expect(offsets).toEqual(["0"]);
   });
 
+  it("shows Unknown for snapshots without stock data", async () => {
+    server.use(
+      http.get("*/api/v1/products/9/history", () =>
+        HttpResponse.json({
+          items: [
+            { scraped_at: "2026-11-01T00:00:00Z", price: "40.00", in_stock: null },
+            { scraped_at: "2026-10-31T00:00:00Z", price: "41.00", in_stock: true },
+          ],
+          total: 2,
+          limit: 20,
+          offset: 0,
+        }),
+      ),
+    );
+    renderWithProviders(<RecentScrapes productId={9} />);
+    await userEvent.click(toggle());
+    expect(await screen.findByText("Unknown")).toBeInTheDocument();
+    expect(screen.getByText("In stock")).toBeInTheDocument();
+  });
+
   it("loads more at offset 20", async () => {
     const offsets: string[] = [];
     server.use(

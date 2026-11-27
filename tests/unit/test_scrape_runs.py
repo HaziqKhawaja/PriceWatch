@@ -7,7 +7,7 @@ import responses
 from sqlalchemy import select
 
 from app.models import PriceSnapshot, Product, Retailer, ScrapeRun
-from app.scrapers.base import ParseError, ScrapeResult
+from app.scrapers.base import ParseError, ScrapeResult, UnsupportedURLError
 from app.services import scrape_runs
 from app.services.rate_limit import DomainRateLimiter
 from app.services.scrape_runs import (
@@ -623,6 +623,28 @@ def test_parse_error_and_generic_exception(
     db_session.refresh(p2)
     assert (p1.scrape_status, p1.scrape_error_code) == ("parse_failed", "parse_failed")
     assert (p2.scrape_status, p2.scrape_error_code) == ("fetch_failed", "fetch_failed")
+    assert p1.consecutive_failures == p2.consecutive_failures == 1
+
+
+def test_parse_error_code_and_unsupported_url(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    p1 = make_product(db_session, "shopalpha.mock", SA)
+    p2 = make_product(db_session, "shopalpha.mock", SA + "2")
+
+    def behaviour(url):
+        if url == SA:
+            raise ParseError("no price", code="no_price")
+        raise UnsupportedURLError("Best Buy needs an API key; see README")
+
+    fake_scrape(monkeypatch, behaviour)
+    run = run_once(db_session, factory)
+    assert counts(run) == (2, 0, 2, 0)
+    db_session.refresh(p1)
+    db_session.refresh(p2)
+    assert (p1.scrape_status, p1.scrape_error_code) == ("parse_failed", "no_price")
+    assert (p2.scrape_status, p2.scrape_error_code) == ("fetch_failed", "api_key_required")
+    assert "API key" in p2.scrape_error
     assert p1.consecutive_failures == p2.consecutive_failures == 1
 
 
