@@ -19,6 +19,7 @@ PriceWatch is a REST API that tracks price and stock of products across retailer
 13. [Continuous Integration](#13-continuous-integration)
 14. [Milestones](#14-milestones)
 15. [Future Work & Open Questions](#15-future-work--open-questions)
+16. [Real Retailer Scraping (v2)](#16-real-retailer-scraping-v2)
 
 ---
 
@@ -36,7 +37,7 @@ PriceWatch is a REST API that tracks price and stock of products across retailer
 **Non-goals (v1)**
 
 - No frontend UI in this document. The web UI is specified separately in [FRONTEND_SPEC.md](FRONTEND_SPEC.md).
-- No scraping of real retailers; v1 targets three bundled mock retailers.
+- No scraping of real retailers; v1 targets three bundled mock retailers. Real retailer support is specified in [section 16](#16-real-retailer-scraping-v2).
 - No Celery or Redis; scheduling runs in-process.
 - No multi-currency support; all prices are USD.
 
@@ -881,7 +882,7 @@ jobs:
 
 Out of scope for v1 (see non-goals), candidates for later:
 
-- **Real retailer adapters:** compliance with robots.txt and ToS, proxy and anti-bot handling, and fixtures captured from real pages.
+- **Real retailer adapters:** now specified in [section 16](#16-real-retailer-scraping-v2). Proxy and anti-bot evasion stay out of scope permanently.
 - **Multi-currency:** add a currency column to snapshots and conversion rates. v1 is USD only.
 - **Email alerts:** an additional notification channel beside DB records and webhooks.
 - **Frontend dashboard:** charts over `/trends`; v1 is API only.
@@ -893,3 +894,289 @@ Open questions:
 - Webhook retry policy (v1 records failure and does not retry).
 - Snapshot retention and partitioning once `price_snapshots` grows large.
 - Whether webhook payloads should be signed (HMAC) for receivers.
+
+---
+
+## 16. Real Retailer Scraping (v2)
+
+This section extends v1 so users can track products on real stores. It is a plan: sections 3–14 describe the system as built, and are updated to match this section as each milestone (S1, S2) lands. Where this section conflicts with earlier sections, this section wins.
+
+### 16.1 Goals and principles
+
+PriceWatch is a personal / portfolio tool: a few dozen products, checked every 6 hours. The scraper is **polite by design** and accepts that some sites will refuse it.
+
+- **Only fetch what a user asked for.** PriceWatch fetches product URLs that users added, plus each site's `robots.txt`. It never crawls, follows links, or discovers products.
+- **Obey robots.txt strictly.** There is no override. A disallowed URL is rejected when it is added and skipped at scrape time.
+- **Identify honestly.** PriceWatch sends a stable, descriptive `User-Agent` with a link to a page explaining the bot (16.6). It never sends a browser user agent or fakes fingerprints.
+- **Back off, don't evade.** A 429 response slows PriceWatch down; a 403 or CAPTCHA page stops it. No proxies, no headless browser, no CAPTCHA solving. These are permanent non-goals, not deferred work.
+- **Prefer official APIs** where a retailer offers one (Best Buy now; Amazon if access is ever obtained).
+- **Never guess a price.** If a page can't be read confidently, the URL is rejected with a specific reason instead of saving a possibly wrong number.
+- **USD only** (unchanged from v1). Non-USD offers are rejected.
+
+### 16.2 Retailer support
+
+When a URL is added, the first matching strategy below handles it. Domain matching uses the hostname with any leading `www.` stripped, and also matches subdomains (`www.bestbuy.com` and `bestbuy.com` both match `bestbuy.com`).
+
+| # | Strategy | `scraper_key` | Domains | Notes |
+|---|---|---|---|---|
+| 1 | Mock retailers | `shopalpha`, `betamart`, `gammagoods` | `*.mock` | Unchanged; for development and tests only. |
+| 2 | Best Buy API | `bestbuy` | `bestbuy.com` | Products API, keyed by the SKU in the URL (`/site/.../<sku>.p`). Enabled only when `BESTBUY_API_KEY` is set; otherwise rejected with `api_key_required`. |
+| 3 | Amazon | `amazon` | `amazon.com` | Recognized but **always rejected** with `api_key_required`. An adapter for Amazon's official product API will be built only if access is obtained (16.10). Amazon pages are never scraped directly. |
+| 4 | Walmart / Target | `walmart`, `target` | `walmart.com`, `target.com` | HTML scrapers: JSON-LD first, then the page's embedded JSON (e.g. Walmart's `__NEXT_DATA__`). Exact paths come from pages captured during S2. **Best-effort; expect frequent `blocked` status.** |
+| 5 | Shopify | `shopify` | any | Detected automatically (16.4.2). |
+| 6 | Generic structured data | `generic` | any | Any page with a single schema.org `Product` offer in JSON-LD or microdata (16.4.1). |
+| — | Anything else | — | — | Rejected with a reason code (16.7). |
+
+Retailers for strategies 2–4 are seeded. For strategies 5–6, a `retailers` row is created automatically the first time a domain is added (`name` = the domain, `rate_limit_seconds` = 5).
+
+### 16.3 Fetching rules
+
+All HTML and robots.txt requests go through one fetch function, `app/services/fetcher.py`. Best Buy API calls go to `api.bestbuy.com`. They skip the robots.txt check, because the API's terms govern them, but follow every other rule.
+
+**Request identity**
+
+- `User-Agent: PriceWatch/1.0 (+https://github.com/HaziqKhawaja/PriceWatch/blob/main/docs/bot.md)`, configurable via `SCRAPER_USER_AGENT`.
+- The robots.txt product token is `PriceWatch`.
+- `Accept: text/html,application/xhtml+xml,application/json;q=0.9`, `Accept-Language: en-US`. No cookies are kept between requests.
+
+**SSRF protection.** Product URLs are user input fetched by the server, so every request, including each redirect hop, goes through the same check as webhooks (`app/services/url_safety.py`):
+
+- `http`/`https` only
+- no embedded credentials
+- every resolved IP must be public
+
+Hosts in `SCRAPER_ALLOWED_HOSTS` are exempt. Compose sets it to the three `.mock` aliases.
+
+**Redirects** are followed manually, up to 5 hops. Every hop is re-checked for SSRF and robots.txt. A redirect to a different registrable domain is rejected (`offsite_redirect`).
+
+**Limits**
+
+- Timeout: `SCRAPER_TIMEOUT_SECONDS`.
+- Response bodies over `SCRAPER_MAX_BYTES` (default 5 MiB) are aborted.
+- HTML strategies require an HTML `Content-Type`.
+
+**Rate limiting**
+
+- Requests to one retailer are spaced by at least `max(retailers.rate_limit_seconds, robots Crawl-delay)`.
+- Seeded real retailers use 5s; mocks keep 1s.
+- At most one request to a given domain is in flight at a time.
+
+**Response handling**
+
+| Response | Outcome |
+|---|---|
+| 2xx with HTML/JSON | Parse. |
+| Network error, timeout, 500/502/504 | Retry with 1s/2s/4s backoff (unchanged). After the last retry, the result is `fetch_failed`. |
+| 429, or 503 with `Retry-After` | Wait `Retry-After` (capped at 1 hour) if this is an interactive add, or reschedule the product for after `Retry-After`. No immediate retry. Repeated 429s on the same retailer double its effective delay for the rest of the run. |
+| 401, 403, or a challenge page (16.3.1) | `blocked`. No retry. |
+| 404, 410 | `fetch_failed` with reason `not_found`. |
+| Other 4xx | `fetch_failed`. |
+
+#### 16.3.1 Block detection
+
+A response counts as **blocked** if any of these is true:
+
+- the status is 401 or 403
+- a `cf-mitigated: challenge` header is present
+- the status is 503 and the body contains a known challenge marker
+- the response is 200 but the body matches a known CAPTCHA or bot-wall signature (a small list in `app/scrapers/blockwall.py`, e.g. Amazon "Robot Check", PerimeterX `px-captcha`, Cloudflare `cf-chl-`, Akamai "Access Denied")
+
+A blocked response puts the **whole retailer** in cooldown:
+
+- `retailers.blocked_until = now + BLOCK_COOLDOWN_DAYS` (default 7) and `block_reason` is set.
+- The scheduler skips all of that retailer's products until then.
+- After the cooldown, the next due product is tried once. If it is blocked again, the cooldown restarts.
+- Admins can clear a cooldown early (16.8).
+
+#### 16.3.2 robots.txt
+
+- Parsed with **Protego** (supports wildcards, `Allow`/`Disallow` precedence per RFC 9309, and `Crawl-delay`). `urllib.robotparser` is not used; it doesn't handle wildcards.
+- Fetched from `<scheme>://<host>/robots.txt` and cached in memory per host for `ROBOTS_CACHE_HOURS` (default 24). Bodies over 500 KiB are truncated, as RFC 9309 allows.
+- Unavailable robots.txt, per RFC 9309:
+
+  | robots.txt response | Treated as |
+  |---|---|
+  | 2xx | Parsed and obeyed |
+  | 4xx other than 429 | No restrictions (allow all) |
+  | 429, 5xx, or network error | Disallow all for this host, cached for 1 hour, then refetched |
+
+- Rules are matched against the `PriceWatch` token first, then `*`.
+- Checked when a URL is added (rejected with `disallowed_by_robots`) and before every scheduled fetch. If a site later disallows a tracked product, the product's status becomes `disallowed` and it is skipped. It resumes automatically if the rules later allow it again.
+
+### 16.4 Parsing
+
+Both structured-data parsers live in `app/scrapers/structured_data.py`. The existing ShopAlpha JSON-LD logic moves there and is reused.
+
+#### 16.4.1 Generic structured data
+
+1. Collect `Product` nodes from JSON-LD (including `@graph` and arrays) and from microdata (`itemtype` ending in `schema.org/Product`).
+2. Exactly one product node is required; otherwise the result is `no_product_data` (none) or `ambiguous_price` (several with different prices).
+3. Offers:
+   - A single `Offer` is used as-is.
+   - A list of offers that all have the same price and currency is treated as one offer.
+   - Several offers with different prices fail with `variant_required`.
+   - An `AggregateOffer` (a low/high price range) fails with `ambiguous_price`.
+4. `priceCurrency` must be `USD`; a missing currency is assumed to be USD only when the price text contains `$`. Anything else fails with `unsupported_currency`.
+5. Availability is read from `availability`: `InStock`, `LimitedAvailability` and `OnlineOnly` mean in stock; any other value means out of stock. **A missing availability is not an error:** the price is recorded with `in_stock = null` (stock unknown), and the UI tells the user that the store doesn't publish stock data. The reverse case is rejected: if a page has availability but no usable price, the result is `no_price` (add) or `parse_failed` (scheduled scrape). The same rule applies to every strategy: price is required, stock is optional.
+6. Title comes from `name`, and `external_id` from `sku`, then `gtin*`, then `productID`.
+
+No regex or price-text heuristics are used outside structured data.
+
+#### 16.4.2 Shopify
+
+- **Detection on add:** fetch the product page (it's needed for the robots.txt check anyway). The store is treated as Shopify if any of these is present:
+  - a `powered-by: Shopify` or `x-shopid` response header
+  - `cdn.shopify.com` assets in the page
+  - a `/products/<handle>` path
+- **Data:** `GET <origin>/products/<handle>.js`. The robots.txt check applies to this URL as well. Prices are in cents.
+- **Variant:**
+  - If the URL has `?variant=<id>`, that variant is tracked.
+  - Otherwise, if the product has one variant, or all its variants have the same price, that price is tracked; in stock means any variant is available.
+  - Otherwise the URL is rejected with `variant_required` ("select a size/colour on the store page and paste that URL").
+- **Currency:** checked once at add time from the product page's JSON-LD `priceCurrency` or `og:price:currency` meta tag. Non-USD fails with `unsupported_currency`.
+- **Scheduled scrapes** use only the `.js` endpoint.
+
+#### 16.4.3 Best Buy
+
+- `GET https://api.bestbuy.com/v1/products/<sku>.json?apiKey=…&show=sku,name,salePrice,onlineAvailability`
+- Mapping: `salePrice` → price, `onlineAvailability` → in stock, `name` → title, `sku` → external_id.
+- The API key is never logged, and is stripped from errors and from `scrape_error`.
+- Before going live, confirm that the API terms allow keeping price history, and whether a "data from Best Buy" credit is required in the UI.
+
+### 16.5 Scheduling
+
+- The scheduler ticks every `SCHEDULER_TICK_MINUTES` (default 15) and scrapes products whose `next_scrape_at <= now`.
+- After each attempt, `next_scrape_at = now + SCRAPE_INTERVAL_MINUTES ± SCRAPE_JITTER_PERCENT`. The interval default changes from 60 to **360** minutes and the jitter is ±10%, so requests spread out instead of all firing on the hour.
+- After a failure (`fetch_failed` or `parse_failed`), the interval doubles for each consecutive failure, capped at 7 days. A success resets it.
+- Products are skipped, and counted as `skipped` in the run, if their retailer is in cooldown, the retailer is inactive, or robots.txt disallows them.
+- Products are never deleted automatically.
+
+### 16.6 Bot information page (`docs/bot.md`)
+
+This page is the target of the User-Agent link. It is written in plain language for site administrators and contains:
+
+1. **What PriceWatch is:** a self-hosted personal price tracker. It fetches only individual product pages that its user added, about every 6 hours each.
+2. **What it does:** obeys robots.txt (product token `PriceWatch`, then `*`) and `Crawl-delay`; sends at most one request at a time per site, at least 5s apart; backs off on 429 and stops on 403 or CAPTCHA pages; never crawls or follows links; never runs JavaScript, uses proxies, or solves CAPTCHAs.
+3. **How to opt out:**
+   ```
+   User-agent: PriceWatch
+   Disallow: /
+   ```
+   PriceWatch picks up the change within 24 hours. A 403 response also stops it immediately.
+4. **Contact:** GitHub issues at `https://github.com/HaziqKhawaja/PriceWatch/issues`.
+
+The README gains a short "Responsible scraping" section that summarizes 16.1 and links to `docs/bot.md`.
+
+### 16.7 Add-product errors
+
+`POST /products` failures keep their status codes (400 for problems the user can act on, 502 for upstream failures). For these errors `detail` becomes an object instead of a string. This is an intentional exception to the convention in 9.1.
+
+```json
+{ "detail": { "code": "variant_required", "message": "This product has several variants with different prices. Pick one on the store page and paste that URL." } }
+```
+
+| Code | Status | Meaning |
+|---|---|---|
+| `invalid_url` | 400 | Not an http(s) URL, or credentials embedded in it. |
+| `unsafe_url` | 400 | Resolves to a private or internal address. |
+| `api_key_required` | 400 | Best Buy without `BESTBUY_API_KEY`, or Amazon. |
+| `disallowed_by_robots` | 400 | The site's robots.txt disallows PriceWatch for this URL. |
+| `no_product_data` | 400 | The page has no schema.org Product data. This replaces v1's "unsupported retailer", because any domain is now tried. |
+| `ambiguous_price` | 400 | Several products or a price range on the page. |
+| `variant_required` | 400 | Several variants with different prices and none selected. |
+| `unsupported_currency` | 400 | The price is not in USD. |
+| `no_price` | 400 | Product data (and possibly stock status) was found, but no usable price. |
+| `offsite_redirect` | 400 | The URL redirects to a different site. |
+| `blocked` | 502 | The site refused PriceWatch (403 or CAPTCHA), or the retailer is in cooldown. |
+| `fetch_failed` | 502 | Network error, timeout, 5xx after retries, or 404. |
+
+The same codes (minus the URL-validation ones) are stored in `products.scrape_error_code` when a scheduled scrape fails.
+
+### 16.8 Data model and API changes
+
+New Alembic migration:
+
+| Table | Column | Type | Notes |
+|---|---|---|---|
+| `retailers` | `blocked_until` | timestamptz NULL | Cooldown end (16.3.1). |
+| `retailers` | `block_reason` | text NULL | |
+| `products` | `scrape_status` | text NOT NULL default `ok` | CHECK in (`ok`, `blocked`, `disallowed`, `fetch_failed`, `parse_failed`). |
+| `products` | `scrape_error_code` | text NULL | A code from 16.7. |
+| `products` | `scrape_error` | text NULL | Human-readable detail. |
+| `products` | `consecutive_failures` | integer NOT NULL default 0 | Drives the backoff in 16.5. |
+| `products` | `next_scrape_at` | timestamptz NULL | Backfilled to `now()` for existing rows. |
+| `scrape_runs` | `skipped` | integer NOT NULL default 0 | |
+| `price_snapshots` | `in_stock` | boolean, now NULL-able | `null` = the store doesn't publish stock. |
+
+**Unknown stock (`in_stock = null`).** `ScrapeResult.in_stock` becomes `bool | None`. Restock alerts treat `null` as "no information": they compare the new value with the last *known* (non-null) stock value, so they fire on `false` → `true` even with `null` scrapes in between, and never on a change to or from `null`. Analytics forward-fills `in_stock` over known values only and returns `null` where stock was never known. CSV writes an empty cell. The frontend shows a "Stock unknown" badge with the tooltip "This store doesn't publish stock data".
+
+`retailers.domain` is stored without `www.`. `scraper_key` gains the values listed in 16.2.
+
+API:
+
+- `GET /products` and `GET /products/{id}` return `scrape_status`, `scrape_error_code`, `scrape_error`, `next_scrape_at`.
+- `GET /admin/retailers` lists retailers with cooldown state. `POST /admin/retailers/{id}/unblock` clears `blocked_until` (admin only).
+- `POST /admin/scrape-runs` (manual run) respects cooldowns and robots.txt like the scheduler does.
+
+Frontend:
+
+- The product page and watchlist rows show a status badge for anything other than `ok` ("Blocked by site", "Disallowed by robots.txt", "Failed: …"), with the `scrape_error` text in a tooltip.
+- The add-product dialog shows `detail.message`. When a product is added with unknown stock, the dialog notes "Price tracked; this store doesn't publish stock data, so restock alerts are unavailable", and the watch editor disables the restock toggle with the same explanation.
+
+### 16.9 Configuration additions
+
+| Name | Default | Description |
+|---|---|---|
+| `SCRAPER_USER_AGENT` | `PriceWatch/1.0 (+https://github.com/HaziqKhawaja/PriceWatch/blob/main/docs/bot.md)` | User-Agent for all scraper and robots.txt requests. |
+| `SCRAPER_ALLOWED_HOSTS` | empty (compose: the three `.mock` aliases) | Hosts exempt from the SSRF private-address block. |
+| `SCRAPER_MAX_BYTES` | `5242880` | Maximum response body size. |
+| `SCRAPE_INTERVAL_MINUTES` | `360` (was 60) | Base interval between scrapes of one product. |
+| `SCRAPE_JITTER_PERCENT` | `10` | ± jitter applied to each product's next scrape. |
+| `SCHEDULER_TICK_MINUTES` | `15` | How often the scheduler looks for due products. |
+| `ROBOTS_CACHE_HOURS` | `24` | robots.txt cache lifetime. |
+| `BLOCK_COOLDOWN_DAYS` | `7` | Retailer cooldown after a block. |
+| `BESTBUY_API_KEY` | empty | Enables the Best Buy strategy. |
+
+New dependency: `protego`.
+
+### 16.10 Testing
+
+- **No live network in the test suite** (unchanged): the `responses` mock fails any unmatched request.
+- **Fixtures:** real pages are captured manually once (`tests/fixtures/html/real/<retailer>_<case>.html`, and `tests/fixtures/json/bestbuy_*.json`) and trimmed to the relevant markup. Cases: in stock, out of stock, multiple variants, non-USD, no structured data, CAPTCHA page.
+- **Unit tests cover:**
+  - robots.txt allow/disallow, wildcards, the `PriceWatch` token, Crawl-delay, and the 4xx/5xx/429 fallbacks
+  - SSRF on the first request and on redirect hops, and offsite redirects
+  - block detection for each signature, and the cooldown lifecycle
+  - each parser and each 16.7 rejection code
+  - Shopify variant selection
+  - scheduling jitter and failure backoff
+  - API key redaction
+- **The mock retailers serve a `robots.txt`** that disallows one path, so the end-to-end check exercises robots handling.
+- **Manual live check:** `make check-url URL=<url>` runs `python -m app.cli check_url <url>` in the api container. It prints the strategy chosen, the robots decision, crawl delay, HTTP status, and the parsed result or rejection code. It makes one request, writes nothing to the database, and is never run in CI.
+
+### 16.11 Known limitations and risks
+
+- **Big retailers block bots.** Amazon is unsupported without API access. Walmart and Target will often end up `blocked`, and that is the intended outcome of the polite policy, not a bug.
+- **Terms of service.** Some retailers' terms forbid automated access even where robots.txt allows it. At personal scale the practical risk is low, but PriceWatch is not designed or intended to run as a public multi-user service against real retailers.
+- **Location- and login-dependent prices.** PriceWatch records what an anonymous visitor at the server's location sees.
+- **JavaScript-rendered prices** are unsupported. Stores that publish no structured data in the initial HTML are rejected.
+- **Markup drift.** Named-retailer scrapers break when sites change. Failures show as `parse_failed` with backoff rather than wrong prices.
+
+Open questions:
+
+- **Amazon:** whether to apply for official API access; until then, rejection stays.
+- **Best Buy terms:** history retention and attribution requirements (16.4.3).
+
+### 16.12 Milestones
+
+**S1 — Polite fetch layer.**
+- `fetcher.py` implements the user agent, SSRF checks on every hop, manual redirects, size and content-type limits, per-retailer spacing with Crawl-delay, and the response table in 16.3.
+- robots.txt via Protego, with caching and RFC 9309 fallbacks; block detection and retailer cooldown.
+- Migration from 16.8; `next_scrape_at` scheduling with jitter and failure backoff; `skipped` counts in runs.
+- The mock retailers serve a `robots.txt`; the existing mock flows still pass end to end; coverage stays at or above 85%.
+
+**S2 — Real retailers.**
+- Generic structured-data parser, Shopify, Best Buy (gated by key), Walmart/Target best-effort, Amazon rejection; the 16.7 error codes on `POST /products`.
+- Product status fields in the API; frontend status badges and add-dialog messages; admin unblock endpoint.
+- `docs/bot.md`, the README "Responsible scraping" section, `make check-url`, and `.env.example` updated with the 16.9 settings.
+- Live check: `make check-url` against at least one real Shopify store and one generic structured-data store returns a parsed price, and a robots-disallowed URL is rejected.
