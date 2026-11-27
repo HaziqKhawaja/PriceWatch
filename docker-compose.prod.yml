@@ -1,0 +1,9 @@
+# Production-like override: docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build
+services:
+  frontend:
+    build:
+      context: ./frontend
+      target: prod
+    ports: !override ["8081:80"]
+    volumes: !reset []
+    environment: !reset {}

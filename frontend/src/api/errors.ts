@@ -1,0 +1,69 @@
+export const NETWORK_ERROR_MESSAGE =
+  "Can't reach the server. Check your connection and try again.";
+
+export interface ApiError {
+  status: number;
+  message: string;
+  fieldErrors: Record<string, string>;
+}
+
+interface ValidationItem {
+  loc?: unknown;
+  msg?: unknown;
+}
+
+function fallbackMessage(status: number): string {
+  return status >= 500
+    ? "Something went wrong on our side. Please try again."
+    : `Request failed (${status}).`;
+}
+
+/**
+ * Normalise an error into { status, message, fieldErrors } (spec 5.6).
+ * `error` is the parsed body from openapi-fetch (`{detail: string | [...]}`),
+ * a thrown error (network failure, status 0), or anything else.
+ */
+export function parseApiError(error: unknown, status?: number): ApiError {
+  if (status === undefined || status === 0) {
+    return { status: 0, message: NETWORK_ERROR_MESSAGE, fieldErrors: {} };
+  }
+  const code = status;
+  const detail =
+    typeof error === "object" && error !== null
+      ? (error as { detail?: unknown }).detail
+      : undefined;
+
+  if (typeof detail === "string") {
+    return { status: code, message: detail, fieldErrors: {} };
+  }
+
+  if (Array.isArray(detail)) {
+    const fieldErrors: Record<string, string> = {};
+    const messages: string[] = [];
+    for (const item of detail as ValidationItem[]) {
+      const msg = typeof item?.msg === "string" ? item.msg : "Invalid value";
+      messages.push(msg);
+      const loc = Array.isArray(item?.loc) ? item.loc : [];
+      const field = loc.length > 0 ? String(loc[loc.length - 1]) : null;
+      if (field !== null && !(field in fieldErrors)) fieldErrors[field] = msg;
+    }
+    return {
+      status: code,
+      message: messages[0] ?? fallbackMessage(code),
+      fieldErrors,
+    };
+  }
+
+  return { status: code, message: fallbackMessage(code), fieldErrors: {} };
+}
+
+/** Parse an error from a raw fetch Response (reads the JSON body if present). */
+export async function parseApiErrorResponse(response: Response): Promise<ApiError> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    body = undefined;
+  }
+  return parseApiError(body, response.status);
+}

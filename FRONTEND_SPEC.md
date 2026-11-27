@@ -47,9 +47,9 @@ This document is the v1 spec for the PriceWatch web UI: a single-page app on top
 | Component | Choice | Purpose |
 |---|---|---|
 | Language | TypeScript (strict) | Type safety |
-| Build tool | Vite | Dev server and production build |
+| Build tool | Vite 8 | Dev server and production build |
 | UI framework | React 18 | Components |
-| Routing | React Router v6 (data router) | Client-side routes, protected routes |
+| Routing | React Router 7 (`react-router`, library mode) | Client-side routes, protected routes |
 | Server state | TanStack Query v5 | Fetching, caching, polling, mutations |
 | HTTP client | openapi-fetch | Typed fetch wrapper driven by generated types |
 | Type generation | openapi-typescript | TS types from `/openapi.json` |
@@ -60,7 +60,7 @@ This document is the v1 spec for the PriceWatch web UI: a single-page app on top
 | Forms | react-hook-form + zod | Form state and client-side validation |
 | Toasts | sonner (shadcn/ui toast) | Mutation feedback |
 | Dates | date-fns | Relative times and formatting |
-| Testing | Vitest, React Testing Library, MSW, jsdom | Unit and component tests with a mocked API |
+| Testing | Vitest 5, React Testing Library, MSW 2, jsdom | Unit and component tests with a mocked API |
 | Lint / format | ESLint (typescript-eslint, react-hooks), Prettier | Code quality |
 | Serving | nginx | Serves the built app, proxies `/api` |
 
@@ -263,9 +263,9 @@ Response `200`: `Page[WatchSummaryRead]`, ordered by `Watch.id` like `GET /watch
 
 ### 5.2 HTTP client (`src/api/client.ts`)
 
-- `createClient<paths>({ baseUrl: "/api/v1" })`. Requests are same-origin, so cookies are sent by default (`credentials: "same-origin"`).
+- `createClient<paths>({ baseUrl: window.location.origin })`. The generated paths already include the `/api/v1` prefix (e.g. `api.GET("/api/v1/auth/me")`). Requests are same-origin, so cookies are sent by default (`credentials: "same-origin"`). `fetch` is resolved lazily so MSW can intercept it in tests.
 - **CSRF middleware:** on `POST`/`PATCH`/`PUT`/`DELETE`, read the `pw_csrf` cookie and set the `X-CSRF-Token` header.
-- **401 middleware:** on any 401 except from `/auth/login`, clear the query cache and redirect to `/login?next=<current path>`.
+- **401 middleware:** on any 401 except from `/auth/login`, call the handler registered with `setUnauthorizedHandler`. F2 registers one that clears the query cache and redirects to `/login?next=<current path>`. It must do nothing while the user is already on `/login` or `/register`, and it must not fire for the startup `/auth/me` check: a signed-out visitor gets a 401 there, which is a normal answer, not an error.
 - Login is the one form-encoded call: `application/x-www-form-urlencoded` with `username` and `password`.
 - **CSV download** is a plain `<a href="/api/v1/products/{id}/history.csv?...">` link. It's a GET, so the cookie authenticates it and no fetch-plus-Blob step is needed.
 
@@ -655,7 +655,7 @@ Each milestone is its own branch off `main` and merges before the next one start
 | # | Milestone | Scope | Done when |
 |---|---|---|---|
 | F0 | Backend support | §4.1 cookie auth + CSRF + logout; §4.2 `/watches/summary`; §4.3 SPEC.md updates; `make openapi` | Backend tests pass with the 85% gate intact; new endpoints appear in OpenAPI; Bearer clients unaffected |
-| F1 | Scaffold | Vite + React + TS strict, Tailwind, shadcn/ui init, ESLint/Prettier, Vitest + MSW setup, openapi-typescript + client with middleware, Dockerfile (dev/prod), nginx.conf, compose service, Makefile targets, CI job | `make up` serves a placeholder page at :5173 that calls `/api/v1/health` through the proxy; CI frontend job green |
+| F1 | Scaffold | Vite + React + TS strict, Tailwind, shadcn/ui init, ESLint/Prettier, Vitest + MSW setup, openapi-typescript + client with middleware, Dockerfile (dev/prod), nginx.conf, compose service, Makefile targets, CI job | `make up` serves a placeholder page at :5173 that calls `/api/v1/auth/me` through the proxy (a 401 when signed out proves the proxy works); CI frontend job green |
 | F2 | Auth & shell | Login, Register, RequireAuth, AppShell (sidebar, top bar, theme toggle, user menu, logout), error boundary, 404 | Can register, log in, refresh and stay logged in, and log out; CSRF header present on logout |
 | F3 | Watchlist & add | WatchlistPage with summary endpoint, sparklines, badges, pause/resume, pagination, mobile cards, AddProductDialog | Adding a mock-retailer URL shows the product in the watchlist with a sparkline after scrapes |
 | F4 | Product detail | Header, range tabs, PriceChart with target line, stats cards, recent scrapes, CSV download | Chart matches `/trends` output for each range; CSV downloads with the cookie |
