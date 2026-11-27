@@ -35,7 +35,7 @@ PriceWatch is a REST API that tracks price and stock of products across retailer
 
 **Non-goals (v1)**
 
-- No frontend UI.
+- No frontend UI in this document. The web UI is specified separately in [FRONTEND_SPEC.md](FRONTEND_SPEC.md).
 - No scraping of real retailers; v1 targets three bundled mock retailers.
 - No Celery or Redis; scheduling runs in-process.
 - No multi-currency support; all prices are USD.
@@ -407,9 +407,13 @@ Webhook URLs are user-supplied and requested by the server, so they are restrict
 
 ## 8. Authentication & Authorization
 
-- **Tokens**: JWT bearer, HS256, signed with `JWT_SECRET`, expiry `JWT_EXPIRE_MINUTES` (default 60). Claims: `sub` (user id), `role`, `exp`. Implemented with PyJWT.
+- **Tokens**: JWT, HS256, signed with `JWT_SECRET`, expiry `JWT_EXPIRE_MINUTES` (default 60). Claims: `sub` (user id), `role`, `sat` (session start, Unix seconds), `exp`. Implemented with PyJWT.
 - **Passwords**: hashed with bcrypt via passlib.
-- **Login**: OAuth2 password form (`POST /auth/login`) returns `{"access_token": "...", "token_type": "bearer"}`.
+- **Login**: OAuth2 password form (`POST /auth/login`) returns `{"access_token": "...", "token_type": "bearer"}`. It also sets two cookies for browser clients: `pw_access` (the JWT; HttpOnly, SameSite=Lax, Path=/api) and `pw_csrf` (a random token, readable by JavaScript, SameSite=Lax, Path=/). Both get `Secure` when `COOKIE_SECURE=true`.
+- **Two ways to authenticate**: an `Authorization: Bearer <jwt>` header (checked first), or the `pw_access` cookie.
+- **CSRF**: cookie-authenticated `POST`/`PATCH`/`PUT`/`DELETE` requests must send an `X-CSRF-Token` header equal to the `pw_csrf` cookie, or they get 403. Bearer requests are exempt, and so are login and register.
+- **Sliding renewal (cookie sessions only)**: when less than half of `JWT_EXPIRE_MINUTES` remains, a successful cookie request gets fresh cookies. The new token keeps the original `sat`, and `exp` never goes past `sat + SESSION_MAX_HOURS` (default 168). Bearer tokens are never renewed.
+- **Logout**: `POST /auth/logout` clears both cookies (204). It needs the CSRF header when a session cookie is present.
 - **Roles**: `user` and `admin`. Self-registration always creates `user`.
 - **Admin-only routes**: retailer management, manually triggering a scrape run, and viewing `scrape_runs`. Non-admins receive 403; missing/invalid token receives 401.
 - **Ownership**: watches and notifications are scoped to the authenticated user; accessing another user's watch returns 404.
@@ -418,7 +422,7 @@ Webhook URLs are user-supplied and requested by the server, so they are restrict
 
 ## 9. API Endpoints
 
-All routes live under `/api/v1`, except `GET /health`. Auth is a JWT bearer token (`Authorization: Bearer <token>`). Auth levels: **public** (no token), **user** (any authenticated user), **admin** (role `admin`). Products are global; watches and notifications are per-user.
+All routes live under `/api/v1`, except `GET /health`. Auth is a JWT, sent as a bearer token (`Authorization: Bearer <token>`) or as the `pw_access` session cookie (see section 8). Auth levels: **public** (no token), **user** (any authenticated user), **admin** (role `admin`). Products are global; watches and notifications are per-user.
 
 ### 9.1 Conventions
 
@@ -434,7 +438,7 @@ All routes live under `/api/v1`, except `GET /health`. Auth is a JWT bearer toke
 |--------|----------|
 | 400 | Unsupported retailer (URL domain has no active retailer) |
 | 401 | Missing, invalid, or expired token; bad login credentials |
-| 403 | Authenticated but not permitted (non-admin on admin route) |
+| 403 | Authenticated but not permitted (non-admin on admin route); missing or invalid CSRF token on a cookie-authenticated mutation |
 | 404 | Resource not found, or owned by another user (watches, notifications) |
 | 409 | Conflict (duplicate email on register; duplicate watch for the same user and product) |
 | 502 | Product page could not be fetched or parsed when adding a product |
@@ -452,6 +456,7 @@ All routes live under `/api/v1`, except `GET /health`. Auth is a JWT bearer toke
 |--------|------|------|-------------|
 | POST | `/auth/register` | public | Create a `user`-role account (email, password). 409 if email exists. |
 | POST | `/auth/login` | public | OAuth2 password form (`username`=email, `password`); returns `{"access_token", "token_type":"bearer"}`. |
+| POST | `/auth/logout` | public | Clear the session cookies; returns 204. Requires `X-CSRF-Token` when a `pw_access` cookie is sent. |
 | GET | `/auth/me` | user | Current user profile. |
 
 ### 9.4 Products
@@ -475,6 +480,7 @@ All routes live under `/api/v1`, except `GET /health`. Auth is a JWT bearer toke
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | GET | `/watches` | user | Current user's watches (paginated). |
+| GET | `/watches/summary` | user | Watches plus retailer, `last_scraped_at`, and a `trend` sparkline (`days` 1–90, default 30): daily normalized points, `pct_change` (null when fewer than 2 points), `is_all_time_low`. Paginated; a constant number of queries no matter how many watches there are. |
 | POST | `/watches` | user | Watch an existing product (`product_id`, optional `target_price`, `notify_on_restock`, `webhook_url`). 404 unknown product; 409 duplicate. |
 | PATCH | `/watches/{id}` | user | Update fields or toggle `active`. Owner only (404 otherwise). |
 | DELETE | `/watches/{id}` | user | Delete a watch. Owner only (404 otherwise). Returns 204. |
@@ -606,7 +612,9 @@ Settings are loaded by `pydantic-settings` from environment variables (and `.env
 | `DATABASE_URL` | `postgresql+psycopg://pricewatch:pricewatch@db:5432/pricewatch` | SQLAlchemy URL for the main database. |
 | `TEST_DATABASE_URL` | `postgresql+psycopg://pricewatch:pricewatch@db-test:5432/pricewatch_test` | Database used by the test suite. |
 | `JWT_SECRET` | none (required; `.env.example` uses a placeholder) | HS256 signing key. Must be overridden outside local dev. |
-| `JWT_EXPIRE_MINUTES` | `60` | Access token lifetime. |
+| `JWT_EXPIRE_MINUTES` | `60` | Access token lifetime. For cookie sessions it is the idle timeout, because active sessions renew themselves. |
+| `SESSION_MAX_HOURS` | `168` | Absolute cap on a cookie session's lifetime; renewal stops after this. |
+| `COOKIE_SECURE` | `false` | Adds the `Secure` flag to the session cookies. Must be `true` in production (HTTPS). |
 | `SCRAPE_INTERVAL_MINUTES` | `60` | Interval of the APScheduler scrape job. |
 | `SCHEDULER_ENABLED` | `true` | Set to `false` to skip starting the scheduler (used by tests). |
 | `SCRAPER_TIMEOUT_SECONDS` | `10` | Per-request HTTP timeout for scraping. |
@@ -772,6 +780,7 @@ Run tests with `docker compose run --rm api pytest` (with `db-test` up).
 | `test` | `docker compose up -d db-test && docker compose run --rm api pytest` |
 | `lint` | `docker compose run --rm --no-deps api sh -c "ruff check . && ruff format --check ."` |
 | `migrate` | `docker compose run --rm api alembic upgrade head` |
+| `openapi` | Export `app.openapi()` to `frontend/openapi.json` (no server or database needed; used for frontend type generation) |
 
 ---
 

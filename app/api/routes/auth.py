@@ -1,12 +1,20 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import CurrentUser, DbSession, verify_csrf
 from app.schemas.auth import Token, UserCreate, UserRead
-from app.services.auth import authenticate, create_access_token, create_user, get_user_by_email
+from app.services.auth import (
+    ACCESS_COOKIE,
+    authenticate,
+    clear_session_cookies,
+    create_access_token,
+    create_user,
+    get_user_by_email,
+    set_session_cookies,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -26,7 +34,7 @@ def register(payload: UserCreate, db: DbSession):
 
 
 @router.post("/login", response_model=Token)
-def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: DbSession):
+def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: DbSession, response: Response):
     user = authenticate(db, form.username, form.password)
     if user is None:
         raise HTTPException(
@@ -34,7 +42,18 @@ def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: DbSession):
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return Token(access_token=create_access_token(user))
+    token = create_access_token(user)
+    set_session_cookies(response, token)
+    return Token(access_token=token)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(request: Request) -> Response:
+    if request.cookies.get(ACCESS_COOKIE) is not None:
+        verify_csrf(request)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    clear_session_cookies(response)
+    return response
 
 
 @router.get("/me", response_model=UserRead)

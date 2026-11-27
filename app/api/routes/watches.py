@@ -3,11 +3,20 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
 
 from app.api.deps import CurrentUser, DbSession
-from app.models import Product, Watch
+from app.models import PriceSnapshot, Product, Watch
 from app.schemas.common import Page
-from app.schemas.watch import WatchCreate, WatchRead, WatchUpdate
+from app.schemas.product import RetailerRead
+from app.schemas.watch import (
+    TrendSparkline,
+    WatchCreate,
+    WatchRead,
+    WatchSummaryRead,
+    WatchUpdate,
+)
+from app.services.analytics import build_sparkline, snapshots_to_frame
 
 router = APIRouter(prefix="/watches", tags=["watches"])
 
@@ -30,6 +39,58 @@ def list_watches(
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     items = db.scalars(query.order_by(Watch.id).limit(limit).offset(offset)).all()
     return Page[WatchRead](items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/summary", response_model=Page[WatchSummaryRead])
+def watch_summary(
+    db: DbSession,
+    user: CurrentUser,
+    days: Annotated[int, Query(ge=1, le=90)] = 30,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    where = Watch.user_id == user.id
+    total = db.scalar(select(func.count()).select_from(Watch).where(where)) or 0
+    watches = (
+        db.scalars(
+            select(Watch)
+            .where(where)
+            .options(joinedload(Watch.product).joinedload(Product.retailer))
+            .order_by(Watch.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        .unique()
+        .all()
+    )
+    product_ids = {w.product_id for w in watches}
+    rows_by_product: dict[int, list[tuple]] = {pid: [] for pid in product_ids}
+    if product_ids:
+        rows = db.execute(
+            select(
+                PriceSnapshot.product_id,
+                PriceSnapshot.scraped_at,
+                PriceSnapshot.price,
+                PriceSnapshot.in_stock,
+            )
+            .where(PriceSnapshot.product_id.in_(product_ids))
+            .order_by(PriceSnapshot.product_id, PriceSnapshot.scraped_at, PriceSnapshot.id)
+        ).all()
+        for pid, scraped_at, price, in_stock in rows:
+            rows_by_product[pid].append((scraped_at, price, in_stock))
+    sparklines = {
+        pid: build_sparkline(snapshots_to_frame(r), days) for pid, r in rows_by_product.items()
+    }
+    items = [
+        WatchSummaryRead(
+            **WatchRead.model_validate(w).model_dump(),
+            retailer=RetailerRead.model_validate(w.product.retailer),
+            last_scraped_at=w.product.last_scraped_at,
+            trend=TrendSparkline(**sparklines[w.product_id]),
+        )
+        for w in watches
+    ]
+    return Page[WatchSummaryRead](items=items, total=total, limit=limit, offset=offset)
 
 
 @router.post("", response_model=WatchRead, status_code=status.HTTP_201_CREATED)

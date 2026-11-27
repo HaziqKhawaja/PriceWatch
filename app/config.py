@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     # Insecure development default; must be overridden outside local dev.
     JWT_SECRET: str = "dev-insecure-secret"
     JWT_EXPIRE_MINUTES: int = 60
+    # Adds the Secure flag to session cookies; must be true behind HTTPS.
+    COOKIE_SECURE: bool = False
+    # Absolute session lifetime; sliding renewal stops after this.
+    SESSION_MAX_HOURS: int = 168
     SCRAPE_INTERVAL_MINUTES: int = 60
     SCHEDULER_ENABLED: bool = True
     SCRAPER_TIMEOUT_SECONDS: int = 10

@@ -228,3 +228,26 @@ def test_pct_zero_base_is_none():
 
     assert _pct(5.0, 0.0) is None
     assert _pct(110.0, 100.0) == 10.0
+
+
+def test_build_sparkline_matches_trends():
+    from app.services.analytics import build_sparkline
+
+    hist = frame([10.0, 12.0, 11.0, 9.0], start_day=20)
+    spark = build_sparkline(hist, 30, now=NOW)
+    series = build_trends(hist, 30, now=NOW).series
+    assert [p["price"] for p in spark["points"]] == list(series["price"])
+    assert spark["points"][0]["date"] == "2026-03-20"
+    assert spark["pct_change"] == -10.0
+    assert spark["is_all_time_low"] is True
+
+
+def test_build_sparkline_empty_and_single():
+    from app.services.analytics import build_sparkline
+
+    empty = build_sparkline(snapshots_to_frame([]), 30, now=NOW)
+    assert empty == {"days": 30, "points": [], "pct_change": None, "is_all_time_low": None}
+    single = build_sparkline(frame([10.0], start_day=30), 30, now=NOW)
+    assert len(single["points"]) == 1
+    assert single["pct_change"] is None
+    assert single["is_all_time_low"] is True

@@ -1,4 +1,4 @@
-.PHONY: up down test lint migrate logs
+.PHONY: up down test lint migrate logs openapi
 
 up:
 	docker compose up --build -d
@@ -18,3 +18,7 @@ migrate:
 
 logs:
 	docker compose logs -f api
+
+openapi:
+	mkdir -p frontend
+	docker compose run --rm --no-deps -T -v "$(CURDIR)":/app -e SCHEDULER_ENABLED=false api python -c "import json; from app.main import app; print(json.dumps(app.openapi(), indent=2))" > frontend/openapi.json

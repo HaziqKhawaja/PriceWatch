@@ -239,8 +239,8 @@ Response `200`: `Page[WatchSummaryRead]`, ordered by `Watch.id` like `GET /watch
 **Implementation notes**
 
 - New schemas `TrendSparkline` and `WatchSummaryRead(WatchRead)` in `app/schemas/watch.py`. `retailer` and `last_scraped_at` are added so the watchlist needs no per-row product fetch.
-- Load the snapshots for **all** the page's products in one query (`WHERE product_id IN (...) AND scraped_at >= now() - days`), plus one grouped `MIN(price)` query for all-time lows. Then group by product in Pandas and reuse `filter_outliers` and `resample_daily` from `app/services/analytics.py`, so sparkline values match the detail chart exactly.
-- Total query count is constant (watches, snapshots, all-time mins), never per-row.
+- Load the **full** snapshot history for all the page's products in one query (`WHERE product_id IN (...)`), split it per product, and run `build_sparkline` (a thin wrapper over `build_trends` in `app/services/analytics.py`). Outlier filtering and the all-time low therefore use exactly the same data as `/trends`, and the sparkline values match the detail chart exactly.
+- Total query count is constant (count, watches with product and retailer eager-loaded, snapshots), never per-row. If history volume grows enough to matter, add a windowed query and a SQL `MIN(price)` query (see Future work).
 - Register the route before any `/{watch_id}` route in `app/api/routes/watches.py`.
 - A product with no snapshots in the window gets `points: []` and `pct_change: null`.
 
@@ -669,6 +669,7 @@ Each milestone is its own branch off `main` and merges before the next one start
 - Admin console: retailer CRUD, trigger and view scrape runs.
 - `POST /notifications/read-all` bulk endpoint and a "Mark all read" button.
 - Server-side sorting and filtering on `/watches/summary`.
+- Bound `/watches/summary` history loading (windowed snapshot query plus a SQL all-time `MIN`) once snapshot volume makes full-history loads slow.
 - SSE stream for notifications to replace polling.
 - Playwright end-to-end tests against the docker-compose stack.
 - Product images (needs a scraper and schema change).

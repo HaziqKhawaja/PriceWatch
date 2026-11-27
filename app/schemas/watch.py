@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from app.schemas.product import Money, _check_url
+from app.schemas.product import Money, RetailerRead, _check_url
 from app.services import url_safety
 
 
@@ -54,3 +54,21 @@ class WatchRead(BaseModel):
     active: bool
     price_alert_active: bool
     created_at: datetime
+
+
+class SparkPoint(BaseModel):
+    date: str
+    price: float
+
+
+class TrendSparkline(BaseModel):
+    days: int
+    points: list[SparkPoint]
+    pct_change: float | None
+    is_all_time_low: bool | None
+
+
+class WatchSummaryRead(WatchRead):
+    retailer: RetailerRead
+    last_scraped_at: datetime | None
+    trend: TrendSparkline

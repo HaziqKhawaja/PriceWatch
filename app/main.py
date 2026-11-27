@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -13,6 +13,7 @@ from app.api.routes import api_router
 from app.config import get_settings
 from app.db import get_db
 from app.scheduler import shutdown_scheduler, start_scheduler
+from app.services.auth import set_session_cookies
 
 logger = logging.getLogger("pricewatch")
 
@@ -33,6 +34,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="PriceWatch", lifespan=lifespan)
 app.include_router(api_router)
+
+
+@app.middleware("http")
+async def renew_session_cookies(request: Request, call_next):
+    """Attach renewed session cookies recorded by get_current_user (works for streaming too)."""
+    response = await call_next(request)
+    token = getattr(request.state, "renewed_token", None)
+    if token is not None:
+        set_session_cookies(response, token, getattr(request.state, "renewed_csrf", None))
+    return response
 
 
 @app.get("/health")

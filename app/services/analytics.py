@@ -136,3 +136,19 @@ def build_trends(
         series[col] = series[col].round(2)
     series["in_stock"] = series["in_stock"].astype(bool)
     return TrendsResult(series=series[SERIES_COLUMNS].reset_index(drop=True), stats=stats)
+
+
+def build_sparkline(history: pd.DataFrame, days: int, now: datetime | None = None) -> dict:
+    """Compact trend for list views; the points equal `build_trends(...).series` prices."""
+    result = build_trends(history, days, now=now)
+    series = result.series
+    points = [
+        {"date": d.isoformat(), "price": float(p)}
+        for d, p in zip(series["date"], series["price"], strict=True)
+    ]
+    return {
+        "days": days,
+        "points": points,
+        "pct_change": result.stats["pct_change"] if len(points) >= 2 else None,
+        "is_all_time_low": result.stats["is_all_time_low"] if points else None,
+    }
