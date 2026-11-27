@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.config import get_settings
 from app.models import Notification, PriceSnapshot, Product, Retailer, Watch
-from app.services import url_safety, webhooks
+from app.services import pinned_adapter, url_safety, webhooks
 from app.services.auth import create_user
 
 URL = "http://hook.example/in"
@@ -245,7 +245,7 @@ def test_connection_uses_pinned_ip(db_session, setup, local_server, monkeypatch)
     monkeypatch.setattr(url_safety, "check_outbound_url", lambda url: url)
     seen = []
 
-    def pick(host, p):
+    def pick(host, p, *_):
         seen.append((host, p))
         return "127.0.0.1"
 
@@ -269,7 +269,7 @@ def _closed_port() -> int:
 def test_pinned_connection_refused_recorded(db_session, setup, monkeypatch):
     port = _closed_port()
     monkeypatch.setattr(url_safety, "check_outbound_url", lambda url: url)
-    monkeypatch.setattr(url_safety, "pick_connect_ip", lambda host, p: "127.0.0.1")
+    monkeypatch.setattr(url_safety, "pick_connect_ip", lambda host, p, *_: "127.0.0.1")
     _, _, n = setup(webhook_url=f"http://pinned.example:{port}/")
     webhooks.deliver_notifications(db_session, [n.id])
     db_session.refresh(n)
@@ -283,8 +283,8 @@ def test_pinned_connect_timeout_recorded(db_session, setup, monkeypatch):
         raise TimeoutError("timed out")
 
     monkeypatch.setattr(url_safety, "check_outbound_url", lambda url: url)
-    monkeypatch.setattr(url_safety, "pick_connect_ip", lambda host, p: "127.0.0.1")
-    monkeypatch.setattr(webhooks, "create_connection", timeout)
+    monkeypatch.setattr(url_safety, "pick_connect_ip", lambda host, p, *_: "127.0.0.1")
+    monkeypatch.setattr(pinned_adapter, "create_connection", timeout)
     _, _, n = setup(webhook_url="http://pinned.example:9/")
     webhooks.deliver_notifications(db_session, [n.id])
     db_session.refresh(n)

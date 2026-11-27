@@ -4,7 +4,7 @@ import os
 import time
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from mock_retailers.catalog import CATALOG
 from mock_retailers.templates import NOT_FOUND_HTML, RENDERERS
@@ -12,6 +12,7 @@ from mock_retailers.templates import NOT_FOUND_HTML, RENDERERS
 app = FastAPI(title="mock-retailers")
 
 PORT = 8080
+ROBOTS_TXT = "User-agent: *\nDisallow: /private/\n"
 HOSTS = {f"{key}.mock": key for key in CATALOG}
 
 
@@ -55,6 +56,11 @@ def _listing(store: str | None) -> JSONResponse:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+def robots() -> PlainTextResponse:
+    return PlainTextResponse(ROBOTS_TXT)
 
 
 @app.get("/items")

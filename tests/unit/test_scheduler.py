@@ -11,7 +11,7 @@ def test_disabled_returns_none(monkeypatch):
 
 def test_enabled_registers_job(monkeypatch):
     monkeypatch.setattr(
-        sched, "get_settings", lambda: Settings(SCHEDULER_ENABLED=True, SCRAPE_INTERVAL_MINUTES=7)
+        sched, "get_settings", lambda: Settings(SCHEDULER_ENABLED=True, SCHEDULER_TICK_MINUTES=7)
     )
     s = sched.start_scheduler()
     assert s is not None

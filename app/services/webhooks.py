@@ -1,17 +1,14 @@
 import logging
-import socket
 from datetime import UTC
 
 import requests
-from requests.adapters import HTTPAdapter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from urllib3 import connection as urllib3_connection
-from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
-from urllib3.util.connection import create_connection
 
+from app.config import get_settings
 from app.models import Notification, PriceSnapshot
 from app.services import url_safety
+from app.services.pinned_adapter import PinnedAdapter
 
 USER_AGENT = "PriceWatch/0.1 (+mock)"
 TIMEOUT_SECONDS = 5
@@ -20,68 +17,10 @@ ERROR_LIMIT = 500
 logger = logging.getLogger(__name__)
 
 
-class BlockedConnectionError(OSError):
-    """Connection refused by the SSRF guard (surfaces as requests.ConnectionError)."""
-
-
-class _PinnedMixin:
-    """Connect to the IP vetted at connection time, never to a fresh DNS answer."""
-
-    def _new_conn(self) -> socket.socket:
-        try:
-            ip = url_safety.pick_connect_ip(self._dns_host, self.port)
-        except url_safety.UnsafeURLError as exc:
-            raise BlockedConnectionError(f"Blocked: {exc}") from None
-        if ip is None:
-            return super()._new_conn()
-        try:
-            return create_connection(
-                (ip, self.port),
-                self.timeout,
-                source_address=self.source_address,
-                socket_options=self.socket_options,
-            )
-        except TimeoutError as exc:
-            raise urllib3_connection.ConnectTimeoutError(
-                self, f"Connection to {self.host} timed out. (connect timeout={self.timeout})"
-            ) from exc
-        except OSError as exc:
-            raise urllib3_connection.NewConnectionError(
-                self, f"Failed to establish a new connection: {exc}"
-            ) from exc
-
-
-class _PinnedHTTPConnection(_PinnedMixin, urllib3_connection.HTTPConnection):
-    pass
-
-
-class _PinnedHTTPSConnection(_PinnedMixin, urllib3_connection.HTTPSConnection):
-    pass
-
-
-class _PinnedHTTPPool(HTTPConnectionPool):
-    ConnectionCls = _PinnedHTTPConnection
-
-
-class _PinnedHTTPSPool(HTTPSConnectionPool):
-    ConnectionCls = _PinnedHTTPSConnection
-
-
-class PinnedAdapter(HTTPAdapter):
-    """HTTPAdapter whose urllib3 pools use IP-pinning connections (send() is untouched)."""
-
-    def init_poolmanager(self, *args, **kwargs):
-        super().init_poolmanager(*args, **kwargs)
-        self.poolmanager.pool_classes_by_scheme = {
-            "http": _PinnedHTTPPool,
-            "https": _PinnedHTTPSPool,
-        }
-
-
 _session = requests.Session()
 _session.trust_env = False
-_session.mount("http://", PinnedAdapter())
-_session.mount("https://", PinnedAdapter())
+_session.mount("http://", PinnedAdapter(lambda: get_settings().webhook_allowed_hosts))
+_session.mount("https://", PinnedAdapter(lambda: get_settings().webhook_allowed_hosts))
 _session.headers["User-Agent"] = USER_AGENT
 _session.headers["Content-Type"] = "application/json"
 

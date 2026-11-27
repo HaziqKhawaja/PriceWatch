@@ -21,7 +21,7 @@ def start_scheduler() -> BackgroundScheduler | None:
     scheduler = BackgroundScheduler(timezone=UTC)
     scheduler.add_job(
         run_scrape_cycle,
-        IntervalTrigger(minutes=settings.SCRAPE_INTERVAL_MINUTES),
+        IntervalTrigger(minutes=settings.SCHEDULER_TICK_MINUTES),
         id=JOB_ID,
         max_instances=1,
         coalesce=True,
@@ -30,8 +30,8 @@ def start_scheduler() -> BackgroundScheduler | None:
     )
     scheduler.start()
     logger.info(
-        "Scheduler started: scrape every %d minutes (first run in %ds)",
-        settings.SCRAPE_INTERVAL_MINUTES,
+        "Scheduler started: tick every %d minutes (first run in %ds)",
+        settings.SCHEDULER_TICK_MINUTES,
         FIRST_RUN_DELAY_SECONDS,
     )
     return scheduler

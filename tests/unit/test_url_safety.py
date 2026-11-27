@@ -189,3 +189,49 @@ def test_malformed_url_rejected(url):
     # Delivery calls check_outbound_url directly (no schema validation in front of it).
     with pytest.raises(UnsafeURLError, match="absolute http"):
         check_outbound_url(url)
+
+
+# --- generalization for the scraper -----------------------------------------
+
+
+def test_custom_label_and_allowed_hosts(fake_dns):
+    fake_dns["shop.mock"] = ["172.18.0.5"]
+    hosts = frozenset({"shop.mock"})
+    url = "http://shop.mock:8080/items/1"
+    assert check_outbound_url(url, allowed_hosts=hosts, label="URL") == url
+    assert pick_connect_ip("shop.mock", 8080, hosts, "URL") is None
+    with pytest.raises(UnsafeURLError, match="^URL must not point to a private"):
+        check_outbound_url("http://127.0.0.1/", allowed_hosts=hosts, label="URL")
+    with pytest.raises(UnsafeURLError, match="^URL must not point to a private"):
+        pick_connect_ip("10.0.0.1", 80, hosts, "URL")
+    fake_dns["other.example"] = ["10.0.0.9"]
+    with pytest.raises(UnsafeURLError, match="^URL must not point to a private"):
+        check_outbound_url("http://other.example/", allowed_hosts=hosts, label="URL")
+
+
+def test_explicit_empty_allowed_hosts_overrides_webhook_allowlist(allow_hosts, fake_dns):
+    fake_dns["hook.local"] = ["10.0.0.9"]
+    allow_hosts("hook.local")
+    check_outbound_url("http://hook.local/")
+    with pytest.raises(UnsafeURLError):
+        check_outbound_url("http://hook.local/", allowed_hosts=frozenset())
+
+
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        ("ftp://x.example/", "URL must be an absolute http(s) URL"),
+        ("http://u:p@x.example/", "URL must not contain credentials"),
+        ("http://x.example:abc/", "URL has an invalid port"),
+    ],
+)
+def test_malformed_urls_raise_invalid_url_error(url, message):
+    with pytest.raises(url_safety.InvalidURLError) as info:
+        check_outbound_url(url, label="URL")
+    assert str(info.value) == message
+
+
+def test_private_address_is_not_invalid_url_error():
+    with pytest.raises(UnsafeURLError) as info:
+        check_outbound_url("http://10.0.0.1/", label="URL")
+    assert not isinstance(info.value, url_safety.InvalidURLError)

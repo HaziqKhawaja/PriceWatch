@@ -20,7 +20,7 @@ class PriceSnapshot(Base):
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"))
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
-    in_stock: Mapped[bool] = mapped_column(Boolean)
+    in_stock: Mapped[bool | None] = mapped_column(Boolean)
     scraped_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     product: Mapped["Product"] = relationship(back_populates="snapshots")

@@ -25,3 +25,47 @@ def test_downgrade_base_then_upgrade_head(engine: Engine) -> None:
         engine.dispose()
 
     assert EXPECTED_TABLES <= set(inspect(engine).get_table_names())
+
+
+def test_0003_downgrade_fills_null_stock_and_upgrades_again(engine: Engine) -> None:
+    from sqlalchemy import text
+
+    config = alembic_config(engine.url.render_as_string(hide_password=False))
+    engine.dispose()
+    try:
+        command.upgrade(config, "head")
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO retailers (name, domain, scraper_key) "
+                    "VALUES ('M', 'mig.mock', 'x')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO products (retailer_id, url, title) "
+                    "SELECT id, 'http://mig.mock/1', 'T' FROM retailers WHERE domain = 'mig.mock'"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO price_snapshots (product_id, price, in_stock) "
+                    "SELECT id, 1, NULL FROM products WHERE url = 'http://mig.mock/1'"
+                )
+            )
+        command.downgrade(config, "0002")
+        engine.dispose()
+        cols = {c["name"] for c in inspect(engine).get_columns("products")}
+        assert "next_scrape_at" not in cols
+        with engine.connect() as conn:
+            stock = conn.execute(text("SELECT in_stock FROM price_snapshots WHERE price = 1"))
+            assert stock.scalar() is False
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM products WHERE url = 'http://mig.mock/1'"))
+            conn.execute(text("DELETE FROM retailers WHERE domain = 'mig.mock'"))
+        command.upgrade(config, "head")
+        engine.dispose()
+
+    cols = {c["name"] for c in inspect(engine).get_columns("products")}
+    assert {"scrape_status", "next_scrape_at", "consecutive_failures"} <= cols

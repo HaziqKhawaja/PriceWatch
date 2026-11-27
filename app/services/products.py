@@ -1,13 +1,15 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.models import PriceSnapshot, Product, Retailer, User, Watch
 from app.scrapers.base import ParseError
 from app.scrapers.registry import get_scraper_by_key
+from app.services.scrape_runs import next_scrape_time
 from app.services.scraping import FetchError, scrape
 
 
@@ -51,7 +53,12 @@ def add_product_for_user(db: Session, user: User, url: str) -> tuple[Product, Wa
         if scraper is None:
             raise UnsupportedRetailerError(host)
         try:
-            result = scrape(normalized, scraper)
+            result = scrape(
+                normalized,
+                scraper,
+                domain=retailer.domain,
+                rate_limit_seconds=retailer.rate_limit_seconds,
+            )
         except (FetchError, ParseError) as exc:
             raise ScrapeFailedError(str(exc)) from exc
         now = datetime.now(UTC)
@@ -63,6 +70,10 @@ def add_product_for_user(db: Session, user: User, url: str) -> tuple[Product, Wa
             current_price=result.price,
             in_stock=result.in_stock,
             last_scraped_at=now,
+            scrape_status="ok",
+            next_scrape_at=next_scrape_time(
+                now, timedelta(minutes=get_settings().SCRAPE_INTERVAL_MINUTES)
+            ),
         )
         product.snapshots.append(
             PriceSnapshot(price=result.price, in_stock=result.in_stock, scraped_at=now)

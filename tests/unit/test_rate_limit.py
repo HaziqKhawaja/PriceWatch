@@ -48,3 +48,38 @@ def test_zero_limit_never_waits():
     for _ in range(3):
         limiter.wait("a.mock", 0)
     assert t.sleeps == []
+
+
+def test_penalize_doubles_spacing_up_to_cap():
+    t, limiter = make()
+    for expected in (2, 4, 8, 8):
+        limiter.penalize("a.mock")
+        assert limiter.multiplier("a.mock") == expected
+
+
+def test_penalized_domain_waits_longer():
+    t, limiter = make()
+    limiter.penalize("a.mock")
+    limiter.wait("a.mock", 5)
+    limiter.wait("a.mock", 5)
+    assert t.sleeps == [10]
+
+
+def test_penalty_is_per_domain():
+    t, limiter = make()
+    limiter.penalize("a.mock")
+    limiter.wait("b.mock", 5)
+    limiter.wait("b.mock", 5)
+    assert t.sleeps == [5]
+    assert limiter.multiplier("b.mock") == 1
+
+
+def test_reset_penalties():
+    t, limiter = make()
+    limiter.penalize("a.mock")
+    limiter.penalize("b.mock")
+    limiter.reset_penalties()
+    assert limiter.multiplier("a.mock") == limiter.multiplier("b.mock") == 1
+    limiter.wait("a.mock", 5)
+    limiter.wait("a.mock", 5)
+    assert t.sleeps == [5]

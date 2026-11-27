@@ -47,6 +47,22 @@ def fake_dns(monkeypatch) -> dict[str, list[str]]:
     return table
 
 
+@pytest.fixture(autouse=True)
+def _fetch_isolation(monkeypatch) -> Iterator[None]:
+    """No real sleeping, and no robots.txt cache or rate-limit penalties leaking between tests."""
+    from app.services import fetcher
+    from app.services.rate_limit import rate_limiter
+    from app.services.robots import robots_cache
+
+    robots_cache.clear()
+    rate_limiter.reset_penalties()
+    monkeypatch.setattr(fetcher, "_sleep", lambda _s: None)
+    monkeypatch.setattr(rate_limiter, "_sleep", lambda _s: None)
+    yield
+    robots_cache.clear()
+    rate_limiter.reset_penalties()
+
+
 ALEMBIC_INI = Path(__file__).resolve().parent.parent / "alembic.ini"
 
 

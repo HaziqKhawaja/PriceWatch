@@ -57,7 +57,7 @@ def trigger_scrape_run(db: DbSession, background_tasks: BackgroundTasks):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="A scrape run is already in progress"
         ) from None
-    background_tasks.add_task(execute_scrape_run, run.id)
+    background_tasks.add_task(execute_scrape_run, run.id, due_only=False)
     return run
 
 

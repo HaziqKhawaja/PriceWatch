@@ -21,7 +21,12 @@ NEW = {"name": "NewShop", "domain": "newshop.mock", "scraper_key": "shopalpha"}
 @pytest.fixture
 def executed(monkeypatch) -> list[int]:
     calls: list[int] = []
-    monkeypatch.setattr("app.api.routes.admin.execute_scrape_run", calls.append)
+
+    def fake(run_id: int, *, due_only: bool = True) -> None:
+        assert due_only is False  # manual runs scrape every product
+        calls.append(run_id)
+
+    monkeypatch.setattr("app.api.routes.admin.execute_scrape_run", fake)
     return calls
 
 

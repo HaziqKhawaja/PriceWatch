@@ -7,14 +7,17 @@ import responses
 from sqlalchemy import select
 
 from app.models import PriceSnapshot, Product, Retailer, ScrapeRun
+from app.scrapers.base import ParseError, ScrapeResult
 from app.services import scrape_runs
 from app.services.rate_limit import DomainRateLimiter
 from app.services.scrape_runs import (
     RunInProgressError,
     execute_scrape_run,
+    next_scrape_time,
     run_scrape_cycle,
     start_scrape_run,
 )
+from app.services.scraping import FetchError
 
 HTML = Path(__file__).resolve().parent.parent / "fixtures" / "html"
 SA = "http://shopalpha.mock:8080/items/1"
@@ -47,9 +50,14 @@ def factory(db_session):
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
     monkeypatch.setattr(scrape_runs, "rate_limiter", DomainRateLimiter(sleep=lambda s: None))
-    from app.services import scraping
+    from app.services import fetcher
+    from app.services.robots import RobotsDecision, robots_cache
 
-    monkeypatch.setattr(scraping, "_sleep", lambda s: None)
+    monkeypatch.setattr(fetcher, "_sleep", lambda s: None)
+    # robots.txt is covered by the fetcher tests; allow everything here.
+    monkeypatch.setattr(
+        robots_cache, "check", lambda url, **kw: RobotsDecision(allowed=True, crawl_delay=None)
+    )
 
 
 @pytest.fixture
@@ -79,8 +87,8 @@ def new_run(db):
 def test_all_succeed(db_session, seed_retailers, factory, evaluate_calls):
     p1 = make_product(db_session, "shopalpha.mock", SA)
     p2 = make_product(db_session, "betamart.mock", BM)
-    responses.get(SA, body=html("shopalpha_in_stock.html"))
-    responses.get(BM, body=html("betamart_product.html"))
+    responses.get(SA, content_type="text/html", body=html("shopalpha_in_stock.html"))
+    responses.get(BM, content_type="text/html", body=html("betamart_product.html"))
     run = new_run(db_session)
 
     execute_scrape_run(run.id, factory)
@@ -113,10 +121,10 @@ def test_failures_isolated(db_session, seed_retailers, factory, evaluate_calls):
     bad_fetch = make_product(db_session, "betamart.mock", BM)
     bad_parse = make_product(db_session, "gammagoods.mock", GG)
     ok = make_product(db_session, "shopalpha.mock", SA + "9")
-    responses.get(SA, body=html("shopalpha_in_stock.html"))
+    responses.get(SA, content_type="text/html", body=html("shopalpha_in_stock.html"))
     responses.get(BM, status=404)
-    responses.get(GG, body=html("malformed.html"))
-    responses.get(SA + "9", body=html("shopalpha_in_stock.html"))
+    responses.get(GG, content_type="text/html", body=html("malformed.html"))
+    responses.get(SA + "9", content_type="text/html", body=html("shopalpha_in_stock.html"))
     run = new_run(db_session)
 
     execute_scrape_run(run.id, factory)
@@ -138,7 +146,7 @@ def test_inactive_retailer_skipped(db_session, seed_retailers, factory, evaluate
     make_product(db_session, "betamart.mock", BM)
     db_session.scalar(select(Retailer).where(Retailer.domain == "betamart.mock")).active = False
     db_session.commit()
-    responses.get(SA, body=html("shopalpha_in_stock.html"))
+    responses.get(SA, content_type="text/html", body=html("shopalpha_in_stock.html"))
     run = new_run(db_session)
 
     execute_scrape_run(run.id, factory)
@@ -174,16 +182,52 @@ def test_start_run_in_progress_and_stale(db_session):
         start_scrape_run(db_session)
 
 
-def test_run_scrape_cycle_skips_when_in_progress(db_session, factory):
+def test_run_scrape_cycle_skips_when_in_progress(db_session, seed_retailers, factory):
+    make_product(db_session, "shopalpha.mock", SA)
     db_session.add(ScrapeRun(started_at=datetime.now(UTC)))
     db_session.commit()
     assert run_scrape_cycle(factory) is None
+    assert db_session.query(ScrapeRun).count() == 1
+
+
+def test_run_scrape_cycle_creates_no_run_when_nothing_due(db_session, seed_retailers, factory):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    p.next_scrape_at = datetime.now(UTC) + timedelta(hours=1)
+    db_session.commit()
+    assert run_scrape_cycle(factory) is None
+    assert db_session.query(ScrapeRun).count() == 0
+
+
+def test_run_scrape_cycle_ignores_due_products_of_cooling_retailers(
+    db_session, seed_retailers, factory
+):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    p.retailer.blocked_until = datetime.now(UTC) + timedelta(days=1)
+    db_session.commit()
+    assert run_scrape_cycle(factory) is None
+    assert db_session.query(ScrapeRun).count() == 0
+
+
+@responses.activate
+def test_manual_run_scrapes_products_that_are_not_due(
+    db_session, seed_retailers, factory, evaluate_calls
+):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    p.next_scrape_at = datetime.now(UTC) + timedelta(hours=1)
+    db_session.commit()
+    responses.get(SA, content_type="text/html", body=html("shopalpha_in_stock.html"))
+    run = new_run(db_session)
+
+    execute_scrape_run(run.id, factory, due_only=False)
+
+    db_session.refresh(run)
+    assert (run.products_attempted, run.succeeded) == (1, 1)
 
 
 @responses.activate
 def test_run_scrape_cycle_runs(db_session, seed_retailers, factory, evaluate_calls):
     make_product(db_session, "shopalpha.mock", SA)
-    responses.get(SA, body=html("shopalpha_in_stock.html"))
+    responses.get(SA, content_type="text/html", body=html("shopalpha_in_stock.html"))
     run_id = run_scrape_cycle(factory)
     run = db_session.get(ScrapeRun, run_id)
     assert run.finished_at is not None
@@ -193,12 +237,13 @@ def test_run_scrape_cycle_runs(db_session, seed_retailers, factory, evaluate_cal
 @responses.activate
 def test_evaluate_watches_previous(db_session, seed_retailers, factory, evaluate_calls):
     make_product(db_session, "shopalpha.mock", SA)
-    responses.get(SA, body=html("shopalpha_in_stock.html"))
+    responses.get(SA, content_type="text/html", body=html("shopalpha_in_stock.html"))
     execute_scrape_run(new_run(db_session).id, factory)
     first = evaluate_calls[0]
     assert first[1] is None
     # finish the first run so a second can start
     db_session.query(ScrapeRun).update({"finished_at": datetime.now(UTC)})
+    db_session.query(Product).update({"next_scrape_at": None})
     execute_scrape_run(new_run(db_session).id, factory)
     second = evaluate_calls[1]
     assert second[1] is first[2]
@@ -219,7 +264,7 @@ def _alert_setup(db, hook_status):
     )
     db.add(w)
     db.commit()
-    responses.get(SA, body=html("shopalpha_in_stock.html"))
+    responses.get(SA, content_type="text/html", body=html("shopalpha_in_stock.html"))
     responses.post("http://hook.example/in", status=hook_status)
     return p, Notification
 
@@ -292,3 +337,311 @@ def test_run_aborted_is_recorded(db_session, factory):
 def test_execute_missing_run_row_is_noop(db_session, factory):
     execute_scrape_run(999999, factory)
     assert db_session.scalar(select(ScrapeRun).where(ScrapeRun.id == 999999)) is None
+
+
+# --- S1: scheduling, cooldowns, backoff ---
+
+
+@pytest.fixture
+def no_jitter(monkeypatch):
+    monkeypatch.setattr(scrape_runs._random, "uniform", lambda a, b: 0)
+
+
+def fake_scrape(monkeypatch, behaviour):
+    calls = []
+
+    def _scrape(url, scraper, **kwargs):
+        calls.append((url, kwargs))
+        if isinstance(behaviour, Exception):
+            raise behaviour
+        if callable(behaviour):
+            return behaviour(url)
+        return behaviour
+
+    monkeypatch.setattr(scrape_runs, "scrape", _scrape)
+    return calls
+
+
+OK_RESULT = ScrapeResult(Decimal("9.99"), True, "New title", "X")
+INTERVAL = timedelta(minutes=360)
+
+
+def run_once(db, factory):
+    db.query(ScrapeRun).update({"finished_at": datetime.now(UTC)})
+    run = new_run(db)
+    execute_scrape_run(run.id, factory)
+    db.refresh(run)
+    return run
+
+
+def counts(run):
+    return (run.products_attempted, run.succeeded, run.failed, run.skipped)
+
+
+def retailer_of(db, domain):
+    return db.scalar(select(Retailer).where(Retailer.domain == domain))
+
+
+def test_next_scrape_time_jitter(monkeypatch):
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr(scrape_runs._random, "uniform", lambda a, b: b)
+    assert next_scrape_time(now, timedelta(minutes=100)) == now + timedelta(minutes=110)
+    monkeypatch.setattr(scrape_runs._random, "uniform", lambda a, b: a)
+    assert next_scrape_time(now, timedelta(minutes=100)) == now + timedelta(minutes=90)
+
+
+def test_success_sets_schedule_and_calls_with_retailer(
+    db_session, seed_retailers, factory, evaluate_calls, no_jitter, monkeypatch
+):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    p.scrape_status, p.consecutive_failures, p.scrape_error = "fetch_failed", 3, "x"
+    p.scrape_error_code = "fetch_failed"
+    db_session.commit()
+    calls = fake_scrape(monkeypatch, OK_RESULT)
+    before = datetime.now(UTC)
+    run = run_once(db_session, factory)
+    assert counts(run) == (1, 1, 0, 0)
+    assert calls == [(SA, {"domain": "shopalpha.mock", "rate_limit_seconds": 1})]
+    db_session.refresh(p)
+    assert (p.scrape_status, p.consecutive_failures) == ("ok", 0)
+    assert p.scrape_error is None and p.scrape_error_code is None
+    assert before + INTERVAL <= p.next_scrape_at <= datetime.now(UTC) + INTERVAL
+
+
+def test_not_due_products_not_selected(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    p.next_scrape_at = datetime.now(UTC) + timedelta(hours=1)
+    due = make_product(db_session, "shopalpha.mock", SA + "2")
+    due.next_scrape_at = None
+    db_session.commit()
+    calls = fake_scrape(monkeypatch, OK_RESULT)
+    run = run_once(db_session, factory)
+    assert counts(run) == (1, 1, 0, 0)
+    assert [c[0] for c in calls] == [SA + "2"]
+
+
+def test_due_ordering_nulls_first(db_session, seed_retailers, factory, evaluate_calls, monkeypatch):
+    now = datetime.now(UTC)
+    a = make_product(db_session, "shopalpha.mock", SA)
+    b = make_product(db_session, "shopalpha.mock", SA + "2")
+    c = make_product(db_session, "shopalpha.mock", SA + "3")
+    a.next_scrape_at = now - timedelta(hours=1)
+    b.next_scrape_at = None
+    c.next_scrape_at = now - timedelta(hours=2)
+    db_session.commit()
+    calls = fake_scrape(monkeypatch, OK_RESULT)
+    run_once(db_session, factory)
+    assert [x[0] for x in calls] == [SA + "2", SA + "3", SA]
+
+
+def test_inactive_retailer_skipped_keeps_schedule(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    p = make_product(db_session, "betamart.mock", BM)
+    due = datetime.now(UTC) - timedelta(minutes=5)
+    p.next_scrape_at = due
+    retailer_of(db_session, "betamart.mock").active = False
+    db_session.commit()
+    calls = fake_scrape(monkeypatch, OK_RESULT)
+    run = run_once(db_session, factory)
+    assert counts(run) == (0, 0, 0, 1)
+    assert calls == []
+    db_session.refresh(p)
+    assert p.next_scrape_at == due
+
+
+def test_blocked_sets_cooldown_and_skips_rest_of_run(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    p1 = make_product(db_session, "shopalpha.mock", SA)
+    p2 = make_product(db_session, "shopalpha.mock", SA + "2")
+    other = make_product(db_session, "betamart.mock", BM)
+    for i, p in enumerate((p1, p2, other)):
+        p.next_scrape_at = datetime.now(UTC) - timedelta(hours=3 - i)
+    db_session.commit()
+    err = FetchError("blocked", "HTTP 403", block_reason="HTTP 403")
+
+    def behaviour(url):
+        if url.startswith("http://shopalpha"):
+            raise err
+        return OK_RESULT
+
+    calls = fake_scrape(monkeypatch, behaviour)
+    before = datetime.now(UTC)
+    run = run_once(db_session, factory)
+    assert counts(run) == (2, 1, 1, 1)
+    assert [c[0] for c in calls] == [SA, BM]
+    retailer = retailer_of(db_session, "shopalpha.mock")
+    assert retailer.block_reason == "HTTP 403"
+    assert retailer.blocked_until >= before + timedelta(days=7)
+    db_session.refresh(p1)
+    assert p1.scrape_status == "blocked"
+    assert p1.scrape_error_code == "blocked"
+    assert "HTTP 403" in p1.scrape_error
+    assert p1.next_scrape_at == retailer.blocked_until
+    assert p1.consecutive_failures == 0
+    db_session.refresh(p2)
+    assert p2.scrape_status == "ok"
+
+    # A later run (still in cooldown) skips the retailer entirely.
+    p2.next_scrape_at = datetime.now(UTC) - timedelta(minutes=1)
+    other.next_scrape_at = datetime.now(UTC) + timedelta(hours=5)
+    db_session.commit()
+    calls.clear()
+    run2 = run_once(db_session, factory)
+    assert counts(run2) == (0, 0, 0, 1)
+    assert calls == []
+
+
+def test_cooldown_expiry_probe_clears_block(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    retailer = retailer_of(db_session, "shopalpha.mock")
+    retailer.blocked_until = datetime.now(UTC) - timedelta(minutes=1)
+    retailer.block_reason = "HTTP 403"
+    p.scrape_status = "blocked"
+    p.next_scrape_at = retailer.blocked_until
+    db_session.commit()
+    fake_scrape(monkeypatch, OK_RESULT)
+    run = run_once(db_session, factory)
+    assert counts(run) == (1, 1, 0, 0)
+    db_session.refresh(retailer)
+    assert retailer.blocked_until is None and retailer.block_reason is None
+    db_session.refresh(p)
+    assert p.scrape_status == "ok"
+
+
+def test_blocked_probe_extends_cooldown(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    make_product(db_session, "shopalpha.mock", SA)
+    retailer = retailer_of(db_session, "shopalpha.mock")
+    retailer.blocked_until = datetime.now(UTC) - timedelta(minutes=1)
+    db_session.commit()
+    fake_scrape(monkeypatch, FetchError("blocked", "challenge"))
+    run = run_once(db_session, factory)
+    assert counts(run) == (1, 0, 1, 0)
+    db_session.refresh(retailer)
+    assert retailer.blocked_until > datetime.now(UTC) + timedelta(days=6)
+    assert retailer.block_reason == "challenge"
+
+
+def test_disallowed_counts_as_skipped(
+    db_session, seed_retailers, factory, evaluate_calls, no_jitter, monkeypatch
+):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    fake_scrape(monkeypatch, FetchError("disallowed_by_robots", "robots says no"))
+    run = run_once(db_session, factory)
+    assert counts(run) == (0, 0, 0, 1)
+    assert run.error_summary is None
+    db_session.refresh(p)
+    assert p.scrape_status == "disallowed"
+    assert p.scrape_error_code == "disallowed_by_robots"
+    assert p.consecutive_failures == 0
+    assert p.next_scrape_at > datetime.now(UTC) + INTERVAL - timedelta(minutes=1)
+    assert db_session.scalars(select(PriceSnapshot)).all() == []
+
+
+def test_rate_limited_reschedules(db_session, seed_retailers, factory, evaluate_calls, monkeypatch):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    fake_scrape(monkeypatch, FetchError("rate_limited", "429", retry_after=900))
+    before = datetime.now(UTC)
+    run = run_once(db_session, factory)
+    assert counts(run) == (1, 0, 1, 0)
+    db_session.refresh(p)
+    assert p.scrape_status == "ok"
+    assert p.scrape_error_code == "rate_limited"
+    assert p.consecutive_failures == 0
+    assert before + timedelta(seconds=900) <= p.next_scrape_at
+    assert p.next_scrape_at <= datetime.now(UTC) + timedelta(seconds=900)
+
+
+def test_rate_limited_without_retry_after_uses_interval(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    fake_scrape(monkeypatch, FetchError("rate_limited", "429"))
+    run_once(db_session, factory)
+    db_session.refresh(p)
+    assert p.next_scrape_at > datetime.now(UTC) + INTERVAL - timedelta(minutes=1)
+
+
+def test_failure_backoff_doubles_and_caps(
+    db_session, seed_retailers, factory, evaluate_calls, no_jitter, monkeypatch
+):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    fake_scrape(monkeypatch, FetchError("fetch_failed", "boom"))
+    for n, delta in enumerate([INTERVAL * 2, INTERVAL * 4, INTERVAL * 8], start=1):
+        p.next_scrape_at = None
+        db_session.commit()
+        run = run_once(db_session, factory)
+        assert counts(run) == (1, 0, 1, 0)
+        db_session.refresh(p)
+        assert p.consecutive_failures == n
+        assert p.scrape_status == "fetch_failed"
+        assert p.scrape_error_code == "fetch_failed"
+        gap = p.next_scrape_at - datetime.now(UTC)
+        assert delta - timedelta(minutes=1) < gap <= delta
+    p.next_scrape_at = None
+    p.consecutive_failures = 20
+    db_session.commit()
+    run_once(db_session, factory)
+    db_session.refresh(p)
+    gap = p.next_scrape_at - datetime.now(UTC)
+    assert timedelta(days=7) - timedelta(minutes=1) < gap <= timedelta(days=7)
+
+
+def test_other_fetch_code_is_recorded(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    fake_scrape(monkeypatch, FetchError("not_found", "404"))
+    run_once(db_session, factory)
+    db_session.refresh(p)
+    assert (p.scrape_status, p.scrape_error_code) == ("fetch_failed", "not_found")
+
+
+def test_parse_error_and_generic_exception(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    p1 = make_product(db_session, "shopalpha.mock", SA)
+    p2 = make_product(db_session, "shopalpha.mock", SA + "2")
+
+    def behaviour(url):
+        if url == SA:
+            raise ParseError("no price")
+        raise RuntimeError("weird")
+
+    fake_scrape(monkeypatch, behaviour)
+    run = run_once(db_session, factory)
+    assert counts(run) == (2, 0, 2, 0)
+    assert "ParseError" in run.error_summary and "RuntimeError" in run.error_summary
+    db_session.refresh(p1)
+    db_session.refresh(p2)
+    assert (p1.scrape_status, p1.scrape_error_code) == ("parse_failed", "parse_failed")
+    assert (p2.scrape_status, p2.scrape_error_code) == ("fetch_failed", "fetch_failed")
+    assert p1.consecutive_failures == p2.consecutive_failures == 1
+
+
+def test_record_failure_error_is_swallowed(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    make_product(db_session, "shopalpha.mock", SA)
+    fake_scrape(monkeypatch, FetchError("fetch_failed", "boom"))
+
+    def broken(db, product_id, exc):
+        raise RuntimeError("db gone")
+
+    monkeypatch.setattr(scrape_runs, "_record_failure", broken)
+    run = run_once(db_session, factory)
+    assert counts(run) == (1, 0, 1, 0)
+
+
+def test_run_resets_penalties(db_session, seed_retailers, factory, monkeypatch):
+    called = []
+    monkeypatch.setattr(scrape_runs.rate_limiter, "reset_penalties", lambda: called.append(1))
+    run_once(db_session, factory)
+    assert called == [1]

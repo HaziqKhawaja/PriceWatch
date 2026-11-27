@@ -1,13 +1,22 @@
-"""SSRF protection for user-supplied outbound URLs (webhooks)."""
+"""SSRF protection for user-supplied outbound URLs (webhooks, scraped product pages)."""
 
 import ipaddress
 import socket
+from urllib.parse import urlsplit
+
+from app.config import get_settings
+
+WEBHOOK_LABEL = "Webhook URL"
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
 class UnsafeURLError(ValueError):
     """The URL is not allowed as an outbound destination. str(exc) is user-safe."""
+
+
+class InvalidURLError(UnsafeURLError):
+    """The URL is malformed (scheme, host, credentials or port), as opposed to unsafe."""
 
 
 def resolve_host(host: str, port: int) -> list[str]:
@@ -44,7 +53,7 @@ def _parse_ip(host: str) -> IPAddress | None:
         return None
 
 
-def _require_all_public(host: str, port: int) -> list[str]:
+def _require_all_public(host: str, port: int, label: str) -> list[str]:
     """Resolve host and require every address to be public; return the addresses."""
     ips = resolve_host(host, port)
     if not ips:
@@ -52,58 +61,62 @@ def _require_all_public(host: str, port: int) -> list[str]:
     for raw in ips:
         parsed = _parse_ip(raw)
         if parsed is None or not is_public_ip(parsed):
-            raise UnsafeURLError("Webhook URL must not point to a private or internal address")
+            raise UnsafeURLError(f"{label} must not point to a private or internal address")
     return ips
 
 
-def check_outbound_url(url: str) -> str:
+def check_outbound_url(
+    url: str, *, allowed_hosts: frozenset[str] | None = None, label: str = WEBHOOK_LABEL
+) -> str:
     """Validate a user-supplied outbound URL; return it (stripped) if allowed.
-    Raises UnsafeURLError with a short user-facing message otherwise."""
-    from urllib.parse import urlsplit
-
-    from app.config import get_settings
-
+    `allowed_hosts` are exempt from the private-address check (default: the webhook
+    allow-list). Raises UnsafeURLError (InvalidURLError when malformed) with a short
+    user-facing message otherwise."""
+    if allowed_hosts is None:
+        allowed_hosts = get_settings().webhook_allowed_hosts
     url = url.strip()
     try:
         parts = urlsplit(url)
-    except ValueError:
-        raise UnsafeURLError("Webhook URL must be an absolute http(s) URL") from None
-    scheme = parts.scheme.lower()
-    try:
+        scheme = parts.scheme.lower()
         hostname = parts.hostname
     except ValueError:
-        raise UnsafeURLError("Webhook URL must be an absolute http(s) URL") from None
+        raise InvalidURLError(f"{label} must be an absolute http(s) URL") from None
     if scheme not in ("http", "https") or not hostname:
-        raise UnsafeURLError("Webhook URL must be an absolute http(s) URL")
+        raise InvalidURLError(f"{label} must be an absolute http(s) URL")
     if parts.username is not None or parts.password is not None:
-        raise UnsafeURLError("Webhook URL must not contain credentials")
+        raise InvalidURLError(f"{label} must not contain credentials")
     try:
         port = parts.port
     except ValueError:
-        raise UnsafeURLError("Webhook URL has an invalid port") from None
+        raise InvalidURLError(f"{label} has an invalid port") from None
     host = _normalize_host(hostname)
-    if host in get_settings().webhook_allowed_hosts:
+    if host in allowed_hosts:
         return url
     literal = _parse_ip(host)
     if literal is not None:
         if not is_public_ip(literal):
-            raise UnsafeURLError("Webhook URL must not point to a private or internal address")
+            raise UnsafeURLError(f"{label} must not point to a private or internal address")
         return url
-    _require_all_public(host, port or (443 if scheme == "https" else 80))
+    _require_all_public(host, port or (443 if scheme == "https" else 80), label)
     return url
 
 
-def pick_connect_ip(host: str, port: int) -> str | None:
+def pick_connect_ip(
+    host: str,
+    port: int,
+    allowed_hosts: frozenset[str] | None = None,
+    label: str = WEBHOOK_LABEL,
+) -> str | None:
     """Connection-time check for the pinned transport. Returns the IP to connect to, or
     None if host is allow-listed (connect by name). Raises UnsafeURLError when blocked."""
-    from app.config import get_settings
-
+    if allowed_hosts is None:
+        allowed_hosts = get_settings().webhook_allowed_hosts
     host = _normalize_host(host)
-    if host in get_settings().webhook_allowed_hosts:
+    if host in allowed_hosts:
         return None
     literal = _parse_ip(host)
     if literal is not None:
         if not is_public_ip(literal):
-            raise UnsafeURLError("Webhook URL must not point to a private or internal address")
+            raise UnsafeURLError(f"{label} must not point to a private or internal address")
         return str(literal)
-    return _require_all_public(host, port)[0]
+    return _require_all_public(host, port, label)[0]

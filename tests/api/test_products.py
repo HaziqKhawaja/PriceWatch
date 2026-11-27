@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 from pathlib import Path
 
@@ -20,8 +21,18 @@ def html(name: str) -> str:
 
 @pytest.fixture(autouse=True)
 def mock_http():
+    from app.services.robots import robots_cache
+
+    robots_cache.clear()
     with responses.RequestsMock(assert_all_requests_are_fired=False) as rsps:
+        # No robots.txt on the mock hosts: everything is allowed.
+        rsps.get(re.compile(r"http://[a-z]+\.mock:8080/robots\.txt"), status=404)
         yield rsps
+    robots_cache.clear()
+
+
+def page_calls(rsps):
+    return [c for c in rsps.calls if not c.request.url.endswith("/robots.txt")]
 
 
 @pytest.fixture
@@ -35,7 +46,7 @@ def add(client, headers, url=URL):
 
 
 def test_create_product(client, auth_headers, seed_retailers, mock_http, db_session):
-    mock_http.get(URL, body=html("shopalpha_in_stock.html"))
+    mock_http.get(URL, content_type="text/html", body=html("shopalpha_in_stock.html"))
     resp = add(client, auth_headers)
     assert resp.status_code == 201
     body = resp.json()
@@ -57,22 +68,22 @@ def test_create_product(client, auth_headers, seed_retailers, mock_http, db_sess
 
 
 def test_url_is_normalized(client, auth_headers, seed_retailers, mock_http):
-    mock_http.get(URL, body=html("shopalpha_in_stock.html"))
+    mock_http.get(URL, content_type="text/html", body=html("shopalpha_in_stock.html"))
     resp = add(client, auth_headers, "HTTP://ShopAlpha.mock:8080/items/1001/#x")
     assert resp.status_code == 201
     assert resp.json()["url"] == URL
     assert add(client, auth_headers, URL).status_code == 200
-    assert len(mock_http.calls) == 1
+    assert len(page_calls(mock_http)) == 1
 
 
 def test_second_user_reuses_product(
     client, auth_headers, second_headers, seed_retailers, mock_http, db_session
 ):
-    mock_http.get(URL, body=html("shopalpha_in_stock.html"))
+    mock_http.get(URL, content_type="text/html", body=html("shopalpha_in_stock.html"))
     first = add(client, auth_headers)
     second = add(client, second_headers)
     assert second.status_code == 200
-    assert len(mock_http.calls) == 1
+    assert len(page_calls(mock_http)) == 1
     assert second.json()["id"] == first.json()["id"]
     assert second.json()["watch"]["id"] != first.json()["watch"]["id"]
     assert db_session.scalar(select(func.count()).select_from(Watch)) == 2
@@ -80,16 +91,16 @@ def test_second_user_reuses_product(
 
 
 def test_same_user_repost_returns_same_watch(client, auth_headers, seed_retailers, mock_http):
-    mock_http.get(URL, body=html("shopalpha_in_stock.html"))
+    mock_http.get(URL, content_type="text/html", body=html("shopalpha_in_stock.html"))
     first = add(client, auth_headers)
     again = add(client, auth_headers)
     assert again.status_code == 200
     assert again.json()["watch"]["id"] == first.json()["watch"]["id"]
-    assert len(mock_http.calls) == 1
+    assert len(page_calls(mock_http)) == 1
 
 
 def test_other_scrapers(client, auth_headers, seed_retailers, mock_http):
-    mock_http.get(GG_URL, body=html("gammagoods_out_of_stock.html"))
+    mock_http.get(GG_URL, content_type="text/html", body=html("gammagoods_out_of_stock.html"))
     body = add(client, auth_headers, GG_URL).json()
     assert body["current_price"] == "1129.99"
     assert body["in_stock"] is False
@@ -127,7 +138,7 @@ def test_network_error_502(client, auth_headers, seed_retailers, mock_http):
 
 
 def test_parse_failure_502(client, auth_headers, seed_retailers, mock_http, db_session):
-    mock_http.get(URL, body=html("malformed.html"))
+    mock_http.get(URL, content_type="text/html", body=html("malformed.html"))
     resp = add(client, auth_headers)
     assert resp.status_code == 502
     assert db_session.scalar(select(func.count()).select_from(Product)) == 0
@@ -150,9 +161,13 @@ def test_invalid_url_422(client, auth_headers, payload):
 
 @pytest.fixture
 def three_products(client, auth_headers, seed_retailers, mock_http):
-    mock_http.get(URL, body=html("shopalpha_in_stock.html"))
-    mock_http.get(GG_URL, body=html("gammagoods_out_of_stock.html"))
-    mock_http.get("http://betamart.mock:8080/items/1002", body=html("betamart_product.html"))
+    mock_http.get(URL, content_type="text/html", body=html("shopalpha_in_stock.html"))
+    mock_http.get(GG_URL, content_type="text/html", body=html("gammagoods_out_of_stock.html"))
+    mock_http.get(
+        "http://betamart.mock:8080/items/1002",
+        content_type="text/html",
+        body=html("betamart_product.html"),
+    )
     ids = [
         add(client, auth_headers, u).json()["id"]
         for u in (URL, GG_URL, "http://betamart.mock:8080/items/1002")

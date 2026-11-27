@@ -15,4 +15,5 @@ class ScrapeRun(Base):
     products_attempted: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     succeeded: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     failed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    skipped: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     error_summary: Mapped[str | None] = mapped_column(Text)

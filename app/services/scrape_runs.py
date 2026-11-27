@@ -1,16 +1,19 @@
 import logging
+import random
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import SessionLocal
 from app.models import PriceSnapshot, Product, Retailer, ScrapeRun
+from app.scrapers.base import ParseError
 from app.scrapers.registry import get_scraper_by_key
 from app.services import alerts, webhooks
 from app.services.rate_limit import rate_limiter
-from app.services.scraping import scrape
+from app.services.scraping import FetchError, scrape
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +21,10 @@ STALE_AFTER = timedelta(minutes=60)
 ERROR_SUMMARY_LIMIT = 4000
 TRUNCATED_SUFFIX = "...(truncated)"
 START_RUN_LOCK_KEY = 0x5052_4943  # pg advisory lock serializing run starts
+MAX_BACKOFF = timedelta(days=7)
+ERROR_MESSAGE_LIMIT = 1000
+
+_random = random.Random()
 
 
 class RunInProgressError(Exception):
@@ -51,14 +58,29 @@ def _summary(errors: list[str]) -> str | None:
     return text
 
 
+def next_scrape_time(now: datetime, base: timedelta) -> datetime:
+    """now + base, spread uniformly by +/- SCRAPE_JITTER_PERCENT."""
+    percent = get_settings().SCRAPE_JITTER_PERCENT
+    factor = 1 + _random.uniform(-percent, percent) / 100
+    return now + base * factor
+
+
+def _interval() -> timedelta:
+    return timedelta(minutes=get_settings().SCRAPE_INTERVAL_MINUTES)
+
+
 def _scrape_product(db: Session, product_id: int) -> None:
     product = db.get(Product, product_id)
     retailer = db.get(Retailer, product.retailer_id)
     scraper = get_scraper_by_key(retailer.scraper_key)
     if scraper is None:
         raise LookupError(f"No scraper for key {retailer.scraper_key!r}")
-    rate_limiter.wait(retailer.domain, retailer.rate_limit_seconds)
-    result = scrape(product.url, scraper)
+    result = scrape(
+        product.url,
+        scraper,
+        domain=retailer.domain,
+        rate_limit_seconds=retailer.rate_limit_seconds,
+    )
 
     previous = db.scalar(
         select(PriceSnapshot)
@@ -74,6 +96,14 @@ def _scrape_product(db: Session, product_id: int) -> None:
     product.current_price = result.price
     product.in_stock = result.in_stock
     product.last_scraped_at = now
+    product.scrape_status = "ok"
+    product.scrape_error_code = None
+    product.scrape_error = None
+    product.consecutive_failures = 0
+    product.next_scrape_at = next_scrape_time(now, _interval())
+    if retailer.blocked_until is not None:
+        retailer.blocked_until = None
+        retailer.block_reason = None
     if result.title and result.title != product.title:
         product.title = result.title
     db.flush()
@@ -86,31 +116,109 @@ def _scrape_product(db: Session, product_id: int) -> None:
         logger.exception("Webhook delivery failed for product %s", product_id)
 
 
+def _record_failure(db: Session, product_id: int, exc: Exception) -> None:
+    """Persist the product's scrape status after a failed attempt (call after rollback)."""
+    product = db.get(Product, product_id)
+    if product is None:
+        return
+    now = datetime.now(UTC)
+    message = f"{type(exc).__name__}: {exc}"[:ERROR_MESSAGE_LIMIT]
+    code = exc.code if isinstance(exc, FetchError) else None
+    if isinstance(exc, FetchError) and code == "blocked":
+        retailer = db.get(Retailer, product.retailer_id)
+        retailer.blocked_until = now + timedelta(days=get_settings().BLOCK_COOLDOWN_DAYS)
+        retailer.block_reason = exc.block_reason or str(exc)
+        product.scrape_status = "blocked"
+        product.next_scrape_at = retailer.blocked_until
+    elif isinstance(exc, FetchError) and code == "disallowed_by_robots":
+        product.scrape_status = "disallowed"
+        product.next_scrape_at = next_scrape_time(now, _interval())
+    elif isinstance(exc, FetchError) and code == "rate_limited":
+        wait = timedelta(seconds=exc.retry_after) if exc.retry_after else _interval()
+        product.next_scrape_at = now + wait
+    else:
+        product.consecutive_failures += 1
+        if isinstance(exc, ParseError):
+            product.scrape_status, code = "parse_failed", "parse_failed"
+        else:
+            product.scrape_status = "fetch_failed"
+            code = code or "fetch_failed"
+        backoff = min(_interval() * 2**product.consecutive_failures, MAX_BACKOFF)
+        product.next_scrape_at = next_scrape_time(now, backoff)
+    product.scrape_error_code = code
+    product.scrape_error = message
+    db.commit()
+
+
+def _due_filter(now: datetime):
+    return or_(Product.next_scrape_at.is_(None), Product.next_scrape_at <= now)
+
+
+def has_due_products(db: Session) -> bool:
+    """True if some product is due and its retailer is active and not in cooldown."""
+    now = datetime.now(UTC)
+    return (
+        db.scalar(
+            select(Product.id)
+            .join(Retailer, Product.retailer_id == Retailer.id)
+            .where(
+                _due_filter(now),
+                Retailer.active.is_(True),
+                or_(Retailer.blocked_until.is_(None), Retailer.blocked_until <= now),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def execute_scrape_run(
     run_id: int,
     session_factory: Callable[[], Session] = SessionLocal,
+    *,
+    due_only: bool = True,
 ) -> None:
+    """Scrape due products (scheduler), or every product (`due_only=False`, manual admin
+    runs). Cooldowns, robots.txt and rate limits apply either way."""
     db = session_factory()
-    attempted = succeeded = failed = 0
+    attempted = succeeded = failed = skipped = 0
     errors: list[str] = []
     try:
         try:
-            rows = db.execute(
-                select(Product.id, Product.url)
-                .join(Retailer, Product.retailer_id == Retailer.id)
-                .where(Retailer.active.is_(True))
-                .order_by(Retailer.id, Product.id)
-            ).all()
-            for product_id, url in rows:
+            rate_limiter.reset_penalties()
+            now = datetime.now(UTC)
+            query = select(Product.id, Product.url, Product.retailer_id).order_by(
+                Product.next_scrape_at.asc().nulls_first(), Product.id
+            )
+            if due_only:
+                query = query.where(_due_filter(now))
+            rows = db.execute(query).all()
+            for product_id, url, retailer_id in rows:
+                retailer = db.get(Retailer, retailer_id)
+                if not retailer.active or (
+                    retailer.blocked_until is not None
+                    and retailer.blocked_until > datetime.now(UTC)
+                ):
+                    skipped += 1
+                    continue
                 attempted += 1
                 try:
                     _scrape_product(db, product_id)
                     succeeded += 1
                 except Exception as exc:
                     db.rollback()
-                    failed += 1
-                    errors.append(f"{product_id} {url}: {type(exc).__name__}: {exc}")
+                    if isinstance(exc, FetchError) and exc.code == "disallowed_by_robots":
+                        attempted -= 1
+                        skipped += 1
+                    else:
+                        failed += 1
+                        errors.append(f"{product_id} {url}: {type(exc).__name__}: {exc}")
                     logger.warning("Scrape failed for product %s: %s", product_id, exc)
+                    try:
+                        _record_failure(db, product_id, exc)
+                    except Exception:
+                        db.rollback()
+                        logger.exception("Could not record failure for product %s", product_id)
         except Exception as exc:
             db.rollback()
             logger.exception("Scrape run %s aborted", run_id)
@@ -121,15 +229,17 @@ def execute_scrape_run(
                 run.products_attempted = attempted
                 run.succeeded = succeeded
                 run.failed = failed
+                run.skipped = skipped
                 run.error_summary = _summary(errors)
                 run.finished_at = datetime.now(UTC)
                 db.commit()
         logger.info(
-            "Scrape run %s finished: attempted=%d succeeded=%d failed=%d",
+            "Scrape run %s finished: attempted=%d succeeded=%d failed=%d skipped=%d",
             run_id,
             attempted,
             succeeded,
             failed,
+            skipped,
         )
     finally:
         db.close()
@@ -138,6 +248,9 @@ def execute_scrape_run(
 def run_scrape_cycle(session_factory: Callable[[], Session] = SessionLocal) -> int | None:
     db = session_factory()
     try:
+        if not has_due_products(db):
+            logger.debug("Scrape cycle skipped: nothing due")
+            return None
         run = start_scrape_run(db)
         run_id = run.id
     except RunInProgressError:
