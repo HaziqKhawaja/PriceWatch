@@ -1,6 +1,7 @@
 import { Menu, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAddProductDialog } from "@/components/products/add-product-context";
+import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { ThemeToggle } from "./ThemeToggle";
 import { UserMenu } from "./UserMenu";
 
@@ -24,7 +25,7 @@ export function TopBar({ onOpenNav }: { onOpenNav: () => void }) {
         </Button>
       </div>
       <div className="flex items-center gap-1">
-        {/* F5: notification bell with unread badge goes here, before the theme toggle. */}
+        <NotificationBell />
         <ThemeToggle />
         <UserMenu />
       </div>

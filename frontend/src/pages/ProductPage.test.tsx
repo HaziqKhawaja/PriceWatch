@@ -171,6 +171,76 @@ describe("ProductPage", () => {
     expect(screen.queryByText(/Target \$/)).not.toBeInTheDocument();
   });
 
+  it("creates a watch through the sheet and switches to the watched state", async () => {
+    let watches: ReturnType<typeof watchItem>[] = [];
+    let body: unknown;
+    api();
+    server.use(
+      http.get("*/api/v1/watches", () =>
+        HttpResponse.json({
+          items: watches,
+          total: watches.length,
+          limit: 200,
+          offset: 0,
+        }),
+      ),
+      http.post("*/api/v1/watches", async ({ request }) => {
+        body = await request.json();
+        watches = [watchItem({ target_price: "99.00", notify_on_restock: false })];
+        return HttpResponse.json(watches[0], { status: 201 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /watch this product/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Watch this product" });
+    await user.type(within(sheet).getByLabelText("Target price"), "99");
+    await user.click(within(sheet).getByRole("button", { name: "Start watching" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Watch this product" })).toBeNull(),
+    );
+    expect(body).toMatchObject({ product_id: 4, target_price: "99.00" });
+    expect(
+      await screen.findByRole("button", { name: /edit watch/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("edits the existing watch, sending only changed fields", async () => {
+    let patch: unknown;
+    api();
+    server.use(
+      http.patch("*/api/v1/watches/5", async ({ request }) => {
+        patch = await request.json();
+        return HttpResponse.json(watchItem({ target_price: "100.00" }));
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /edit watch/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Edit watch" });
+    const target = within(sheet).getByLabelText("Target price");
+    expect(target).toHaveValue("110.00");
+    await user.clear(target);
+    await user.type(target, "100");
+    await user.click(within(sheet).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(patch).toEqual({ target_price: "100.00" }));
+  });
+
+  it("navigates home after deleting the watch from the sheet", async () => {
+    api();
+    server.use(
+      http.delete("*/api/v1/watches/5", () => new HttpResponse(null, { status: 204 })),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /edit watch/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Edit watch" });
+    await user.click(within(sheet).getByRole("button", { name: "Stop watching" }));
+    const confirm = await screen.findByRole("alertdialog");
+    await user.click(within(confirm).getByRole("button", { name: "Stop watching" }));
+    expect(await screen.findByText("Watchlist home")).toBeInTheDocument();
+  });
+
   it("shows the not-found state for a 404 and for an invalid id", async () => {
     api({ product: { detail: "Product not found" }, productStatus: 404 });
     renderPage();

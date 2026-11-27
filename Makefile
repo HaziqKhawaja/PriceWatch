@@ -1,4 +1,4 @@
-.PHONY: up down test lint migrate logs openapi fe-types fe-test fe-lint logs-fe
+.PHONY: up down test lint migrate logs openapi fe-types fe-test fe-lint logs-fe seed-history
 
 up:
 	docker compose up --build -d
@@ -34,3 +34,6 @@ fe-lint:
 
 logs-fe:
 	docker compose logs -f frontend
+
+seed-history:
+	docker compose run --rm -v "$(CURDIR)":/app -e SCHEDULER_ENABLED=false api python -m app.seed_history $(ARGS)

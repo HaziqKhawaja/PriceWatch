@@ -1,5 +1,6 @@
 import { ArrowLeft } from "lucide-react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useProduct, useTrends } from "@/api/queries/products";
 import { findWatchForProduct, useAllWatches } from "@/api/queries/watches";
 import { PriceChart, PriceChartSkeleton } from "@/components/charts/PriceChart";
@@ -9,6 +10,7 @@ import { RangeTabs } from "@/components/products/RangeTabs";
 import { RecentScrapes } from "@/components/products/RecentScrapes";
 import { StatsCards } from "@/components/products/StatsCards";
 import { WatchActions } from "@/components/products/WatchActions";
+import { EditWatchSheet } from "@/components/watches/EditWatchSheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -34,6 +36,8 @@ export function ProductPage() {
   const { productId: rawId } = useParams();
   const productId = Number(rawId);
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [sheetOpen, setSheetOpen] = useState(false);
   const range = parseRange(params.get("range"));
 
   const product = useProduct(productId);
@@ -95,7 +99,11 @@ export function ProductPage() {
           isAllTimeLow={trends.data?.stats.is_all_time_low ?? null}
           actions={
             <>
-              <WatchActions productId={productId} watch={watch} />
+              <WatchActions
+                watch={watch}
+                onEdit={() => setSheetOpen(true)}
+                onCreate={() => setSheetOpen(true)}
+              />
               <CsvDownloadMenu productId={productId} rangeKey={range} />
             </>
           }
@@ -127,6 +135,17 @@ export function ProductPage() {
       </section>
 
       <RecentScrapes productId={productId} />
+
+      {product.data && watch !== undefined && (
+        <EditWatchSheet
+          open={sheetOpen}
+          onOpenChange={setSheetOpen}
+          productTitle={product.data.title}
+          productId={productId}
+          watch={watch}
+          onDeleted={() => navigate("/")}
+        />
+      )}
     </div>
   );
 }

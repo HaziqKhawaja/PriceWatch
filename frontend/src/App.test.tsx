@@ -29,7 +29,12 @@ function renderAt(path: string) {
 }
 
 function signedIn() {
-  server.use(http.get("*/api/v1/auth/me", () => HttpResponse.json(USER)));
+  server.use(
+    http.get("*/api/v1/auth/me", () => HttpResponse.json(USER)),
+    http.get("*/api/v1/watches/summary", () =>
+      HttpResponse.json({ items: [], total: 0, limit: 50, offset: 0 }),
+    ),
+  );
 }
 
 function signedOut() {

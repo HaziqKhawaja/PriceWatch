@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Plus } from "lucide-react";
 import { useWatchSummary } from "@/api/queries/watches";
+import { AlertStrip } from "@/components/notifications/AlertStrip";
 import { useAddProductDialog } from "@/components/products/add-product-context";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -62,6 +63,8 @@ export function WatchlistPage() {
           Add product
         </Button>
       </div>
+
+      <AlertStrip />
 
       {isPending ? (
         <div className="space-y-2" data-testid="watchlist-loading" aria-busy="true">

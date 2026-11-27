@@ -21,9 +21,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { EditWatchSheet } from "./EditWatchSheet";
 
 export function WatchRowMenu({ watch }: { watch: WatchSummary }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const update = useUpdateWatch();
   const del = useDeleteWatch();
   const title = watch.product.title;
@@ -58,6 +60,9 @@ export function WatchRowMenu({ watch }: { watch: WatchSummary }) {
           <DropdownMenuItem asChild>
             <Link to={`/products/${watch.product_id}`}>View details</Link>
           </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setEditOpen(true)}>
+            Edit watch
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={toggleActive}>
             {watch.active ? "Pause" : "Resume"}
           </DropdownMenuItem>
@@ -70,6 +75,13 @@ export function WatchRowMenu({ watch }: { watch: WatchSummary }) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <EditWatchSheet
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        productTitle={title}
+        watch={watch}
+        productId={watch.product_id}
+      />
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>

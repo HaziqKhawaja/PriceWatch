@@ -2,7 +2,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Route, Routes, useLocation } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { emptyNotificationsHandler } from "@/components/notifications/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
 import { AddProductDialogContext } from "@/components/products/add-product-context";
@@ -39,6 +40,8 @@ function Where() {
 }
 
 const openAddProduct = vi.fn();
+
+beforeEach(() => server.use(emptyNotificationsHandler()));
 
 function shellRoutes() {
   return (

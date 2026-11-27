@@ -306,7 +306,7 @@ Defaults: `staleTime: 30s`, `retry: 1` for queries (no retry on 4xx), no retry f
 
 FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"loc": [...], "msg": "...", "type": "..."}]}`.
 
-- `parseApiError(response)` returns `{ status, message, fieldErrors: Record<string, string> }`. The field name is the last `loc` element.
+- `parseApiError(response)` returns `{ status, message, fieldErrors: Record<string, string> }`. The field name is the last `loc` element. Pydantic's "Value error, " prefix on custom validator messages (for example the webhook SSRF checks) is stripped.
 - Forms map `fieldErrors` onto react-hook-form fields with `setError`. Anything else shows as a form-level alert.
 - Network failures show "Can't reach the server. Check your connection and try again."
 
@@ -626,6 +626,7 @@ New service:
 | `make fe-test` | `docker compose run --rm --no-deps frontend npm run test:coverage` |
 | `make fe-lint` | `docker compose run --rm --no-deps frontend sh -c "npm run lint && npm run typecheck && npm run format:check"` |
 | `make logs-fe` | `docker compose logs -f frontend` |
+| `make seed-history` | Dev only: backfill 90 days of demo price snapshots (`python -m app.seed_history`; `ARGS="--days 30 --product-id 4"`). Idempotent; refuses when `COOKIE_SECURE` is on unless `--force` |
 
 `make up` starts the frontend along with everything else. The app is at http://localhost:5173.
 

@@ -41,7 +41,11 @@ export function parseApiError(error: unknown, status?: number): ApiError {
     const fieldErrors: Record<string, string> = {};
     const messages: string[] = [];
     for (const item of detail as ValidationItem[]) {
-      const msg = typeof item?.msg === "string" ? item.msg : "Invalid value";
+      // Pydantic prefixes custom validator errors with "Value error, ".
+      const msg =
+        typeof item?.msg === "string"
+          ? item.msg.replace(/^Value error, /, "")
+          : "Invalid value";
       messages.push(msg);
       const loc = Array.isArray(item?.loc) ? item.loc : [];
       const field = loc.length > 0 ? String(loc[loc.length - 1]) : null;

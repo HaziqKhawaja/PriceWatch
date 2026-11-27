@@ -4,6 +4,11 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WatchSummary } from "@/api/queries/watches";
 import { AddProductDialogContext } from "@/components/products/add-product-context";
+import {
+  emptyNotificationsHandler,
+  note,
+  pageOf,
+} from "@/components/notifications/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
 import { WatchlistPage } from "./WatchlistPage";
@@ -99,6 +104,7 @@ const rowTitles = () =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  server.use(emptyNotificationsHandler());
 });
 
 describe("WatchlistPage", () => {
@@ -305,5 +311,17 @@ describe("WatchlistPage", () => {
     expect(await screen.findByText("Showing 101–137 of 137")).toBeInTheDocument();
     expect(offsets[0]).toBe(100);
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+  });
+
+  it("shows the alert strip above the watchlist", async () => {
+    serve([kettle]);
+    server.use(
+      http.get("*/api/v1/notifications", () =>
+        HttpResponse.json(pageOf([note(1)], 1, 0, 3)),
+      ),
+    );
+    renderPage();
+    expect(await screen.findByRole("region", { name: "Unread alerts" })).toBeVisible();
+    await screen.findByRole("table");
   });
 });
