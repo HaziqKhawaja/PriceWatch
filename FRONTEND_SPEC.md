@@ -660,7 +660,7 @@ Each milestone is its own branch off `main` and merges before the next one start
 | F3 | Watchlist & add | WatchlistPage with summary endpoint, sparklines, badges, pause/resume, pagination, mobile cards, AddProductDialog | Adding a mock-retailer URL shows the product in the watchlist with a sparkline after scrapes |
 | F4 | Product detail | Header, range tabs, PriceChart with target line, stats cards, recent scrapes, CSV download | Chart matches `/trends` output for each range; CSV downloads with the cookie |
 | F5 | Watches & notifications | EditWatchSheet (edit/create/delete), notification bell + polling + toasts, inbox page, alert strip on home | Changing a target below the current price produces an alert that shows up in the bell within ~45s of the next scrape |
-| F6 | Hardening | Accessibility pass, empty/error/loading states audit, coverage to ≥ 80%, README frontend section, CSP verified in the prod image | All CI jobs green; Lighthouse accessibility ≥ 95 on the main pages |
+| F6 | Hardening | Accessibility pass, empty/error/loading states audit, coverage to ≥ 80%, route-level code splitting (the bundle was 580 kB / 183 kB gzip as a single chunk at F2), README frontend section, CSP verified in the prod image | All CI jobs green; Lighthouse accessibility ≥ 95 on the main pages |
 
 ## 15. Future Work & Open Questions
 

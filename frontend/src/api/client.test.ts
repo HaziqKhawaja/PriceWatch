@@ -47,13 +47,26 @@ describe("api client middleware", () => {
     const handler = vi.fn();
     setUnauthorizedHandler(handler);
     server.use(
+      http.get("*/api/v1/watches", () =>
+        HttpResponse.json({ detail: "x" }, { status: 401 }),
+      ),
+    );
+    const { response } = await api.GET("/api/v1/watches");
+    expect(response.status).toBe(401);
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not call the handler for 401 from /auth/me", async () => {
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+    server.use(
       http.get("*/api/v1/auth/me", () =>
         HttpResponse.json({ detail: "x" }, { status: 401 }),
       ),
     );
     const { response } = await api.GET("/api/v1/auth/me");
     expect(response.status).toBe(401);
-    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("does not call the handler for 401 from /auth/login", async () => {

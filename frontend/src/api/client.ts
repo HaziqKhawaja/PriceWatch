@@ -8,9 +8,15 @@ type UnauthorizedHandler = () => void;
 
 let unauthorizedHandler: UnauthorizedHandler = () => {};
 
-/** F2 wires this to queryClient.clear() + redirect to /login. */
+/** AuthBridge wires this to queryClient.clear() + redirect to /login. */
 export function setUnauthorizedHandler(fn: UnauthorizedHandler): void {
   unauthorizedHandler = fn;
+}
+
+/** 401s from login (bad credentials) and /auth/me (signed-out probe) are expected, not expiry. */
+function isAuthProbe(url: string): boolean {
+  const { pathname } = new URL(url);
+  return pathname.endsWith("/auth/login") || pathname.endsWith("/auth/me");
 }
 
 export const csrfAndAuthMiddleware: Middleware = {
@@ -22,10 +28,7 @@ export const csrfAndAuthMiddleware: Middleware = {
     return request;
   },
   onResponse({ request, response }) {
-    if (
-      response.status === 401 &&
-      !new URL(request.url).pathname.endsWith("/auth/login")
-    ) {
+    if (response.status === 401 && !isAuthProbe(request.url)) {
       unauthorizedHandler();
     }
     return response;

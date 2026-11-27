@@ -1,0 +1,35 @@
+import { parseApiError, type ApiError } from "./errors";
+
+/** Thrown by `unwrap`; carries the parsed API error so React Query retry logic can read `status`. */
+export class ApiRequestError extends Error implements ApiError {
+  readonly status: number;
+  readonly fieldErrors: Record<string, string>;
+
+  constructor(error: ApiError) {
+    super(error.message);
+    this.name = "ApiRequestError";
+    this.status = error.status;
+    this.fieldErrors = error.fieldErrors;
+  }
+}
+
+interface FetchResult<T> {
+  data?: T;
+  error?: unknown;
+  response: Response;
+}
+
+/**
+ * Await an openapi-fetch call and return its data, or throw ApiRequestError.
+ * Network failures (fetch rejects) become status 0 with the network message.
+ */
+export async function unwrap<T>(call: Promise<FetchResult<T>>): Promise<T> {
+  let result: FetchResult<T>;
+  try {
+    result = await call;
+  } catch {
+    throw new ApiRequestError(parseApiError(undefined, 0));
+  }
+  if (result.response.ok) return result.data as T;
+  throw new ApiRequestError(parseApiError(result.error, result.response.status));
+}
