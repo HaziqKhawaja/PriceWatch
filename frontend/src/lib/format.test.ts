@@ -1,4 +1,4 @@
-import { formatMoney, formatPercent } from "./format";
+import { formatDateTime, formatMoney, formatPercent, formatRelativeTime } from "./format";
 
 describe("formatMoney", () => {
   it("formats strings and numbers", () => {
@@ -23,5 +23,32 @@ describe("formatPercent", () => {
     expect(formatPercent(null)).toBe("—");
     expect(formatPercent(undefined)).toBe("—");
     expect(formatPercent(Infinity)).toBe("—");
+  });
+});
+
+describe("formatRelativeTime", () => {
+  const now = new Date("2026-11-27T12:00:00Z");
+  it("formats past times", () => {
+    expect(formatRelativeTime("2026-11-27T10:00:00Z", now)).toBe("2h ago");
+    expect(formatRelativeTime("2026-11-27T11:30:00Z", now)).toBe("30m ago");
+    expect(formatRelativeTime("2026-11-25T12:00:00Z", now)).toBe("2d ago");
+  });
+  it("says just now under a minute", () => {
+    expect(formatRelativeTime("2026-11-27T11:59:30Z", now)).toBe("just now");
+  });
+  it("returns an em dash for null/invalid", () => {
+    expect(formatRelativeTime(null, now)).toBe("—");
+    expect(formatRelativeTime(undefined, now)).toBe("—");
+    expect(formatRelativeTime("nope", now)).toBe("—");
+  });
+});
+
+describe("formatDateTime", () => {
+  it("formats an absolute local date and time", () => {
+    expect(formatDateTime("2026-11-27T12:00:00")).toBe("Nov 27, 2026, 12:00 PM");
+  });
+  it("returns an em dash for null/invalid", () => {
+    expect(formatDateTime(null)).toBe("—");
+    expect(formatDateTime("nope")).toBe("—");
   });
 });

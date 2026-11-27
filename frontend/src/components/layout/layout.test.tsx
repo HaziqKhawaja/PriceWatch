@@ -2,9 +2,10 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Route, Routes, useLocation } from "react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
+import { AddProductDialogContext } from "@/components/products/add-product-context";
 import { AppShell } from "./AppShell";
 import { Sidebar } from "./Sidebar";
 import { ThemeToggle } from "./ThemeToggle";
@@ -37,15 +38,19 @@ function Where() {
   return <div data-testid="where">{loc.pathname}</div>;
 }
 
+const openAddProduct = vi.fn();
+
 function shellRoutes() {
   return (
-    <Routes>
-      <Route path="/login" element={<Where />} />
-      <Route element={<AppShell />}>
-        <Route index element={<h2>Home content</h2>} />
-        <Route path="notifications" element={<h2>Alerts content</h2>} />
-      </Route>
-    </Routes>
+    <AddProductDialogContext.Provider value={{ open: openAddProduct }}>
+      <Routes>
+        <Route path="/login" element={<Where />} />
+        <Route element={<AppShell />}>
+          <Route index element={<h2>Home content</h2>} />
+          <Route path="notifications" element={<h2>Alerts content</h2>} />
+        </Route>
+      </Routes>
+    </AddProductDialogContext.Provider>
   );
 }
 
@@ -108,6 +113,13 @@ describe("AppShell", () => {
     await userEvent.click(within(dialog).getByRole("link", { name: "Alerts" }));
     expect(await screen.findByText("Alerts content")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("opens the add product dialog from the top bar", async () => {
+    mockMe();
+    renderWithProviders(shellRoutes());
+    await userEvent.click(screen.getByRole("button", { name: "Add product" }));
+    expect(openAddProduct).toHaveBeenCalledTimes(1);
   });
 
   it("closes the sheet with the close button", async () => {

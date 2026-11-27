@@ -5,7 +5,6 @@ import { renderWithProviders } from "@/test/utils";
 import { NotFoundPage } from "./NotFoundPage";
 import { NotificationsPage } from "./NotificationsPage";
 import { ProductPage } from "./ProductPage";
-import { WatchlistPage } from "./WatchlistPage";
 
 describe("pages", () => {
   it("NotFoundPage links home", () => {
@@ -17,12 +16,12 @@ describe("pages", () => {
   it("placeholders render their titles", () => {
     renderWithProviders(
       <Routes>
-        <Route path="/" element={<WatchlistPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/products/:productId" element={<ProductPage />} />
       </Routes>,
+      { route: "/notifications" },
     );
-    expect(screen.getByRole("heading", { name: "Watchlist" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Alerts" })).toBeInTheDocument();
   });
 
   it("other placeholders", () => {

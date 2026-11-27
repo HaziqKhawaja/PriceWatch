@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { RouterProvider, createMemoryRouter } from "react-router";
@@ -145,5 +145,91 @@ describe("App", () => {
     expect(
       await screen.findByRole("heading", { name: /log in|sign in/i }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("watchlist and add product (integration)", () => {
+  const SUMMARY_ITEM = {
+    id: 5,
+    product_id: 4,
+    product: {
+      id: 4,
+      title: "Aurora Headphones",
+      url: "http://shopalpha.mock/items/1001",
+      current_price: "105.76",
+      in_stock: true,
+    },
+    target_price: "99.00",
+    notify_on_restock: true,
+    webhook_url: null,
+    active: true,
+    price_alert_active: false,
+    created_at: "2026-11-01T00:00:00Z",
+    retailer: { id: 1, name: "ShopAlpha", domain: "shopalpha.mock" },
+    last_scraped_at: "2026-11-27T08:00:00Z",
+    trend: {
+      days: 30,
+      points: [
+        { date: "2026-11-26", price: 115.89 },
+        { date: "2026-11-27", price: 105.76 },
+      ],
+      pct_change: -8.7,
+      is_all_time_low: true,
+    },
+  };
+
+  it("shows watchlist rows inside the shell", async () => {
+    signedIn();
+    server.use(
+      http.get("*/api/v1/watches/summary", () =>
+        HttpResponse.json({ items: [SUMMARY_ITEM], total: 1, limit: 50, offset: 0 }),
+      ),
+    );
+    renderAt("/");
+    expect(
+      (await screen.findAllByRole("link", { name: "Aurora Headphones" })).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getAllByRole("img", { name: /30-day trend: down 8\.7%/ }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("adds a product from the top bar and lands on its page", async () => {
+    signedIn();
+    server.use(
+      http.get("*/api/v1/watches/summary", () =>
+        HttpResponse.json({ items: [], total: 0, limit: 50, offset: 0 }),
+      ),
+      http.post("*/api/v1/products", () =>
+        HttpResponse.json(
+          {
+            id: 4,
+            retailer: SUMMARY_ITEM.retailer,
+            url: SUMMARY_ITEM.product.url,
+            title: "Aurora Headphones",
+            external_id: "1001",
+            current_price: "105.76",
+            in_stock: true,
+            last_scraped_at: "2026-11-27T08:00:00Z",
+            created_at: "2026-11-27T08:00:00Z",
+            watch: { id: 5, target_price: null, notify_on_restock: false, active: true },
+          },
+          { status: 201 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    const { router } = renderAt("/");
+    await screen.findByRole("navigation", { name: "Main" });
+    const [topBarButton] = screen.getAllByRole("button", { name: "Add product" });
+    await user.click(topBarButton);
+    const dialog = await screen.findByRole("dialog");
+    await user.type(
+      within(dialog).getByLabelText("Product URL"),
+      SUMMARY_ITEM.product.url,
+    );
+    await user.click(within(dialog).getByRole("button", { name: /add|watch|track/i }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/products/4"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });

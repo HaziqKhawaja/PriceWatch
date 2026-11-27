@@ -3,6 +3,7 @@ import { RedirectIfAuthed } from "@/auth/RedirectIfAuthed";
 import { RequireAuth } from "@/auth/RequireAuth";
 import { RouteErrorPage } from "@/components/ErrorBoundary";
 import { AppShell } from "@/components/layout/AppShell";
+import { AddProductDialogProvider } from "@/components/products/AddProductDialogProvider";
 import { RootLayout } from "@/components/layout/RootLayout";
 import { LoginPage } from "@/pages/LoginPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
@@ -27,7 +28,11 @@ export const routes: RouteObject[] = [
         element: <RequireAuth />,
         children: [
           {
-            element: <AppShell />,
+            element: (
+              <AddProductDialogProvider>
+                <AppShell />
+              </AddProductDialogProvider>
+            ),
             children: [
               { index: true, element: <WatchlistPage /> },
               { path: "/products/:productId", element: <ProductPage /> },
