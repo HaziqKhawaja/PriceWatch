@@ -33,3 +33,10 @@ export async function unwrap<T>(call: Promise<FetchResult<T>>): Promise<T> {
   if (result.response.ok) return result.data as T;
   throw new ApiRequestError(parseApiError(result.error, result.response.status));
 }
+
+declare module "@tanstack/react-query" {
+  interface Register {
+    /** All query/mutation functions go through `unwrap`, so errors are ApiRequestError. */
+    defaultError: ApiRequestError;
+  }
+}

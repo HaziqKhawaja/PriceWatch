@@ -1,10 +1,8 @@
 import { screen } from "@testing-library/react";
-import { Route, Routes } from "react-router";
 import { describe, expect, it } from "vitest";
 import { renderWithProviders } from "@/test/utils";
 import { NotFoundPage } from "./NotFoundPage";
 import { NotificationsPage } from "./NotificationsPage";
-import { ProductPage } from "./ProductPage";
 
 describe("pages", () => {
   it("NotFoundPage links home", () => {
@@ -13,34 +11,8 @@ describe("pages", () => {
     expect(screen.getByRole("link")).toHaveAttribute("href", "/");
   });
 
-  it("placeholders render their titles", () => {
-    renderWithProviders(
-      <Routes>
-        <Route path="/notifications" element={<NotificationsPage />} />
-        <Route path="/products/:productId" element={<ProductPage />} />
-      </Routes>,
-      { route: "/notifications" },
-    );
+  it("NotificationsPage placeholder renders its title", () => {
+    renderWithProviders(<NotificationsPage />, { route: "/notifications" });
     expect(screen.getByRole("heading", { name: "Alerts" })).toBeInTheDocument();
-  });
-
-  it("other placeholders", () => {
-    renderWithProviders(
-      <Routes>
-        <Route path="/notifications" element={<NotificationsPage />} />
-      </Routes>,
-      { route: "/notifications" },
-    );
-    expect(screen.getByRole("heading", { name: "Alerts" })).toBeInTheDocument();
-  });
-
-  it("ProductPage title", () => {
-    renderWithProviders(
-      <Routes>
-        <Route path="/products/:productId" element={<ProductPage />} />
-      </Routes>,
-      { route: "/products/7" },
-    );
-    expect(screen.getByRole("heading", { name: "Product" })).toBeInTheDocument();
   });
 });

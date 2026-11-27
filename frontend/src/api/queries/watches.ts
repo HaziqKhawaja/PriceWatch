@@ -115,3 +115,35 @@ export function useDeleteWatch() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: watchKeys.all }),
   });
 }
+
+/**
+ * POST /watches body. openapi-typescript marks server-defaulted fields as required;
+ * `notify_on_restock` defaults to false on the server, so it is optional here.
+ */
+export type WatchCreate = Omit<
+  components["schemas"]["WatchCreate"],
+  "notify_on_restock"
+> & {
+  notify_on_restock?: boolean;
+};
+
+/** The user's watch for a product, from useAllWatches data (undefined while loading, null if none). */
+export function findWatchForProduct(
+  watches: { items: Watch[] } | undefined,
+  productId: number,
+): Watch | null | undefined {
+  if (!watches) return undefined;
+  return watches.items.find((w) => w.product_id === productId) ?? null;
+}
+
+/** POST /watches. 409 = already watching; 404 = unknown product. */
+export function useCreateWatch() {
+  const queryClient = useQueryClient();
+  return useMutation<Watch, ApiRequestError, WatchCreate>({
+    mutationFn: (body) =>
+      unwrap(
+        api.POST("/api/v1/watches", { body: { notify_on_restock: false, ...body } }),
+      ),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: watchKeys.all }),
+  });
+}

@@ -1,0 +1,78 @@
+import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import type { Product } from "@/api/queries/products";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { renderWithProviders } from "@/test/utils";
+import { ProductHeader } from "./ProductHeader";
+
+const product: Product = {
+  id: 3,
+  retailer: { id: 1, name: "ShopAlpha", domain: "shopalpha.mock" },
+  url: "https://shopalpha.mock/items/3",
+  title: "Widget Pro",
+  external_id: "3",
+  current_price: "39.99",
+  in_stock: true,
+  last_scraped_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+  created_at: new Date().toISOString(),
+} as Product;
+
+function renderHeader(
+  p: Product,
+  rest: Partial<Parameters<typeof ProductHeader>[0]> = {},
+) {
+  return renderWithProviders(
+    <TooltipProvider>
+      <ProductHeader product={p} {...rest} />
+    </TooltipProvider>,
+  );
+}
+
+describe("ProductHeader", () => {
+  it("renders title, retailer, price, stock and last checked", () => {
+    renderHeader(product);
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Widget Pro" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("ShopAlpha · shopalpha.mock")).toBeInTheDocument();
+    expect(screen.getByText("$39.99")).toBeInTheDocument();
+    expect(screen.getByText("In stock")).toBeInTheDocument();
+    expect(screen.getByText("Last checked 2h ago")).toBeInTheDocument();
+    expect(screen.queryByText("All-time low")).not.toBeInTheDocument();
+  });
+
+  it("opens the retailer link safely in a new tab", () => {
+    renderHeader(product);
+    const link = screen.getByRole("link", { name: "Open on ShopAlpha" });
+    expect(link).toHaveAttribute("href", product.url);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("handles null price and never-scraped products", () => {
+    renderHeader({
+      ...product,
+      current_price: null,
+      last_scraped_at: null,
+      in_stock: null,
+    });
+    expect(screen.getByTestId("current-price")).toHaveTextContent("—");
+    expect(screen.getByText("Not checked yet")).toBeInTheDocument();
+    expect(screen.getByText("Unknown")).toBeInTheDocument();
+  });
+
+  it("shows the absolute time in a tooltip on focus", async () => {
+    renderHeader(product);
+    await userEvent.tab();
+    // first tabbable is the external link; tab again to the last-checked text
+    await userEvent.tab();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/\d{4}/);
+  });
+
+  it("shows the all-time low badge and actions", () => {
+    renderHeader(product, { isAllTimeLow: true, actions: <button>Act</button> });
+    expect(screen.getByText("All-time low")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Act" })).toBeInTheDocument();
+  });
+});

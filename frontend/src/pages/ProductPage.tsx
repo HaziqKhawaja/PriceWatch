@@ -1,11 +1,132 @@
-import { useParams } from "react-router";
+import { ArrowLeft } from "lucide-react";
+import { Link, useParams, useSearchParams } from "react-router";
+import { useProduct, useTrends } from "@/api/queries/products";
+import { findWatchForProduct, useAllWatches } from "@/api/queries/watches";
+import { PriceChart, PriceChartSkeleton } from "@/components/charts/PriceChart";
+import { CsvDownloadMenu } from "@/components/products/CsvDownloadMenu";
+import { ProductHeader } from "@/components/products/ProductHeader";
+import { RangeTabs } from "@/components/products/RangeTabs";
+import { RecentScrapes } from "@/components/products/RecentScrapes";
+import { StatsCards } from "@/components/products/StatsCards";
+import { WatchActions } from "@/components/products/WatchActions";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { DEFAULT_RANGE, parseRange, rangeDays, type RangeKey } from "@/lib/ranges";
+
+function ErrorCard({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <Card role="alert">
+      <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+        <div>
+          <p className="font-medium">Couldn&apos;t load this section</p>
+          <p className="text-sm text-muted-foreground">{message}</p>
+        </div>
+        <Button variant="outline" onClick={onRetry}>
+          Retry
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
 
 export function ProductPage() {
-  const { productId } = useParams();
+  const { productId: rawId } = useParams();
+  const productId = Number(rawId);
+  const [params, setParams] = useSearchParams();
+  const range = parseRange(params.get("range"));
+
+  const product = useProduct(productId);
+  const trends = useTrends(productId, rangeDays(range));
+  const watches = useAllWatches();
+  const watch = findWatchForProduct(watches.data, productId);
+
+  const setRange = (key: RangeKey) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (key === DEFAULT_RANGE) next.delete("range");
+        else next.set("range", key);
+        return next;
+      },
+      { replace: true },
+    );
+
+  if (!Number.isInteger(productId) || productId <= 0 || product.error?.status === 404) {
+    return (
+      <Card>
+        <CardContent className="flex flex-col items-start gap-3 p-6">
+          <h1 className="text-xl font-semibold">Product not found</h1>
+          <p className="text-sm text-muted-foreground">
+            This product doesn&apos;t exist or is no longer tracked.
+          </p>
+          <Button asChild variant="outline">
+            <Link to="/">
+              <ArrowLeft aria-hidden="true" />
+              Back to watchlist
+            </Link>
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const targetPrice =
+    watch?.target_price !== undefined && watch?.target_price !== null
+      ? Number(watch.target_price)
+      : null;
+
   return (
-    <div className="space-y-2" data-product-id={productId}>
-      <h1 className="text-2xl font-semibold tracking-tight">Product</h1>
-      <p className="text-sm text-muted-foreground">Coming in F4.</p>
+    <div className="space-y-6">
+      {product.isPending ? (
+        <div className="space-y-3" aria-busy="true" data-testid="product-loading">
+          <Skeleton className="h-8 w-2/3" />
+          <Skeleton className="h-4 w-1/3" />
+          <Skeleton className="h-10 w-40" />
+        </div>
+      ) : product.isError ? (
+        <ErrorCard
+          message={product.error.message}
+          onRetry={() => void product.refetch()}
+        />
+      ) : (
+        <ProductHeader
+          product={product.data}
+          isAllTimeLow={trends.data?.stats.is_all_time_low ?? null}
+          actions={
+            <>
+              <WatchActions productId={productId} watch={watch} />
+              <CsvDownloadMenu productId={productId} rangeKey={range} />
+            </>
+          }
+        />
+      )}
+
+      <section aria-labelledby="price-history-heading" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="price-history-heading" className="text-lg font-medium">
+            Price history
+          </h2>
+          <RangeTabs value={range} onChange={setRange} />
+        </div>
+        {trends.isPending ? (
+          <PriceChartSkeleton />
+        ) : trends.isError ? (
+          <ErrorCard
+            message={trends.error.message}
+            onRetry={() => void trends.refetch()}
+          />
+        ) : (
+          <PriceChart
+            series={trends.data.series}
+            targetPrice={targetPrice}
+            rangeKey={range}
+          />
+        )}
+        <StatsCards stats={trends.data?.stats} loading={trends.isPending} />
+      </section>
+
+      <RecentScrapes productId={productId} />
     </div>
   );
 }
