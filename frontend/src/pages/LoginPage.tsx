@@ -2,10 +2,12 @@ import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { useLogin } from "@/api/queries/auth";
 import { AuthLayout, SubmitButton, TextField } from "@/auth/AuthFormParts";
+import { emailSchema } from "@/auth/emailSchema";
 import { nextQuery, safeNext } from "@/auth/safeNext";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   Card,
@@ -16,15 +18,13 @@ import {
 } from "@/components/ui/card";
 
 const schema = z.object({
-  email: z
-    .string()
-    .min(1, "Enter your email")
-    .pipe(z.email("Enter a valid email address")),
+  email: emailSchema,
   password: z.string().min(1, "Enter your password"),
 });
 type FormValues = z.infer<typeof schema>;
 
 export function LoginPage() {
+  useDocumentTitle("Log in");
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const login = useLogin();

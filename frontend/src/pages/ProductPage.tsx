@@ -14,6 +14,7 @@ import { EditWatchSheet } from "@/components/watches/EditWatchSheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { DEFAULT_RANGE, parseRange, rangeDays, type RangeKey } from "@/lib/ranges";
 
 function ErrorCard({ message, onRetry }: { message: string; onRetry: () => void }) {
@@ -45,6 +46,10 @@ export function ProductPage() {
   const watches = useAllWatches();
   const watch = findWatchForProduct(watches.data, productId);
 
+  const notFound =
+    !Number.isInteger(productId) || productId <= 0 || product.error?.status === 404;
+  useDocumentTitle(notFound ? "Product not found" : (product.data?.title ?? "Product"));
+
   const setRange = (key: RangeKey) =>
     setParams(
       (prev) => {
@@ -56,7 +61,7 @@ export function ProductPage() {
       { replace: true },
     );
 
-  if (!Number.isInteger(productId) || productId <= 0 || product.error?.status === 404) {
+  if (notFound) {
     return (
       <Card>
         <CardContent className="flex flex-col items-start gap-3 p-6">

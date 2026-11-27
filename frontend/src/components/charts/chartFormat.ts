@@ -20,24 +20,68 @@ export function formatTooltipDate(iso: string): string {
 
 /** Y axis tick: whole dollars from $1,000 up, cents below. */
 export function formatYTick(value: number): string {
-  if (Math.abs(value) >= 1000) {
+  if (Math.abs(value) >= 1000 || Number.isInteger(value)) {
     return formatMoney(Math.round(value)).replace(/\.00$/, "");
   }
   return formatMoney(value);
 }
 
-/** [min, max] over prices and the target, padded 5% of the span on each side. */
+/**
+ * Whether the target is close enough to the prices to draw on the same scale.
+ * A target far outside the price range (e.g. $999 on a $130 item) would squash
+ * the price line flat, so it is left off the axis and mentioned in text instead.
+ */
+export function isTargetInView(prices: number[], targetPrice: number | null): boolean {
+  if (targetPrice === null || prices.length === 0) return false;
+  const min = Math.min(...prices);
+  const max = Math.max(...prices);
+  const reach = Math.max(max - min, max * 0.25);
+  return targetPrice >= min - reach && targetPrice <= max + reach;
+}
+
+/** Round a raw step up to 1, 2, 2.5 or 5 × 10^n for readable axis ticks. */
+export function niceStep(raw: number): number {
+  if (!(raw > 0) || !Number.isFinite(raw)) return 1;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const n = raw / magnitude;
+  const nice = n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10;
+  return nice * magnitude;
+}
+
+/**
+ * [min, max] over prices and the target (when in view), padded 5% of the span on
+ * each side, then widened to whole multiples of a nice step (about 5 intervals)
+ * so tick labels land on round values.
+ */
 export function computeYDomain(
   prices: number[],
   targetPrice: number | null,
 ): [number, number] {
-  const values = targetPrice === null ? prices : [...prices, targetPrice];
+  const values =
+    targetPrice !== null && isTargetInView(prices, targetPrice)
+      ? [...prices, targetPrice]
+      : prices;
   if (values.length === 0) return [0, 1];
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min;
   const pad = span > 0 ? span * 0.05 : Math.max(Math.abs(max) * 0.05, 1);
-  return [Math.max(0, min - pad), max + pad];
+  const lo = Math.max(0, min - pad);
+  const hi = max + pad;
+  const step = niceStep((hi - lo) / 5);
+  return [Math.max(0, Math.floor(lo / step) * step), Math.ceil(hi / step) * step];
+}
+
+/** Evenly spaced ticks on nice values across a domain from computeYDomain. */
+export function computeYTicks([lo, hi]: [number, number]): number[] {
+  // Aim for ~6 intervals; the domain's own step (≈5 intervals) may be coarser.
+  const step = niceStep((hi - lo) / 6);
+  const ticks: number[] = [];
+  // Round to the step's precision to avoid float drift (0.1 + 0.2 ...).
+  const decimals = Math.max(0, -Math.floor(Math.log10(step)) + 1);
+  for (let v = lo; v <= hi + step / 1000; v += step)
+    ticks.push(Number(v.toFixed(decimals)));
+  return ticks;
 }
 
 /** Screen-reader summary of the series. */

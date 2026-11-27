@@ -1,7 +1,9 @@
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 
 export function NotFoundPage() {
+  useDocumentTitle("Page not found");
   return (
     <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 p-4 text-center">
       <h1 className="text-2xl font-semibold tracking-tight">Page not found</h1>

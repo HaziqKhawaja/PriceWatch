@@ -15,6 +15,8 @@ import { useElementWidth } from "@/lib/useElementWidth";
 import { cn } from "@/lib/utils";
 import {
   computeYDomain,
+  computeYTicks,
+  isTargetInView,
   formatTooltipDate,
   formatXTick,
   formatYTick,
@@ -60,6 +62,8 @@ export function PriceChart({
   const [ref, measured] = useElementWidth<HTMLDivElement>();
   const width = measured ?? 640;
   const prices = series.map((p) => p.price);
+  const targetInView = isTargetInView(prices, targetPrice);
+  const yDomain = computeYDomain(prices, targetPrice);
 
   if (series.length < 2) {
     return (
@@ -83,6 +87,12 @@ export function PriceChart({
       className={cn("w-full", className)}
     >
       <p className="sr-only">{summarizeSeries(prices, rangeKey)}</p>
+      {targetPrice !== null && !targetInView && (
+        <p className="mb-1 text-right text-xs text-accent-target">
+          Target {formatMoney(targetPrice)} is{" "}
+          {targetPrice > Math.max(...prices) ? "above" : "below"} this range
+        </p>
+      )}
       <LineChart
         width={width}
         height={height}
@@ -100,14 +110,15 @@ export function PriceChart({
           tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 12 }}
         />
         <YAxis
-          domain={computeYDomain(prices, targetPrice)}
+          domain={yDomain}
+          ticks={computeYTicks(yDomain)}
           tickFormatter={formatYTick}
           tickLine={false}
           axisLine={false}
           width={64}
           tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 12 }}
         />
-        {targetPrice !== null && (
+        {targetPrice !== null && targetInView && (
           <ReferenceLine
             y={targetPrice}
             stroke="hsl(var(--accent-target))"

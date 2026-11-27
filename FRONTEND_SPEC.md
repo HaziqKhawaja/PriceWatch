@@ -518,7 +518,8 @@ Direction is never shown by color alone. Price changes always have a ▲/▼ gly
   - Has an `aria-label` summary such as "30-day trend: down 11.1%".
 - **Price chart:**
   - 2px `--foreground` line at 80% opacity, light horizontal grid lines only.
-  - Dashed `--accent-target` target line.
+  - Dashed `--accent-target` target line. When the target is far outside the price range (beyond one price span, or 25% of the high, from the min/max), it is left off the axis so the line isn't flattened, and a caption says "Target $X is above/below this range".
+  - The y-axis is padded 5% and rounded out to 1/2/2.5/5 × 10ⁿ steps, with explicit ticks on those round values.
   - Tooltip uses the shadcn card style.
 
 ### 8.6 Formatting rules
@@ -548,7 +549,9 @@ Direction is never shown by color alone. Price changes always have a ▲/▼ gly
   - The raw data is reachable through the Recent scrapes table and the CSV download.
 - **Live regions:** toasts use `aria-live="polite"`, and the unread badge count is announced politely when it changes.
 - Form errors are linked to their fields with `aria-describedby`, and focus moves to the first invalid field on submit.
-- Animations respect `prefers-reduced-motion`.
+- Animations respect `prefers-reduced-motion` (a global rule in `index.css` shortens animations and transitions to near zero).
+- A "Skip to content" link is the first focusable element in the shell, and `document.title` is set per route ("Watchlist · PriceWatch", the product title, and so on).
+- Verification: axe-core runs in unit tests for every main screen and state, and a token contrast test checks WCAG AA pairs in both themes. At F6, a real-browser pass against the production image found no axe violations with colour contrast enabled, and Lighthouse accessibility scored 100 on login, watchlist, product and alerts.
 
 ## 11. Testing Strategy
 
@@ -590,13 +593,15 @@ Direction is never shown by color alone. Price changes always have a ▲/▼ gly
 
 - `location /api/` proxies to `http://api:8000`, passing `Host`, `X-Forwarded-For` and `X-Forwarded-Proto`.
 - `location /` uses `try_files $uri /index.html` for SPA routing.
-- Hashed assets under `/assets/` are cached for 1 year (`immutable`). `index.html` is sent with `no-cache`.
+- Hashed assets under `/assets/` are cached for 1 year (`immutable`), but only on success, so a 404 for a chunk that isn't deployed yet isn't cached. `index.html` is sent with `no-cache`.
 - Security headers:
   - `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'sha256-<theme-script-hash>'`
   - `X-Content-Type-Options: nosniff`
   - `Referrer-Policy: strict-origin-when-cross-origin`
   - `X-Frame-Options: DENY`
 - gzip on for JS, CSS and JSON.
+- The CSP forbids `eval`. zod v4 probes for eval with `Function("")`, so zod is only imported through `src/lib/zod.ts`, which sets `z.config({ jitless: true })`. An ESLint `no-restricted-imports` rule enforces this.
+- `npm run check:csp` (run in CI) fails if the inline theme script's hash no longer matches `nginx.conf` and `csp-theme-hash.txt`.
 
 ### 12.3 docker-compose
 
@@ -661,7 +666,7 @@ Each milestone is its own branch off `main` and merges before the next one start
 | F3 | Watchlist & add | WatchlistPage with summary endpoint, sparklines, badges, pause/resume, pagination, mobile cards, AddProductDialog | Adding a mock-retailer URL shows the product in the watchlist with a sparkline after scrapes |
 | F4 | Product detail | Header, range tabs, PriceChart with target line, stats cards, recent scrapes, CSV download | Chart matches `/trends` output for each range; CSV downloads with the cookie |
 | F5 | Watches & notifications | EditWatchSheet (edit/create/delete), notification bell + polling + toasts, inbox page, alert strip on home | Changing a target below the current price produces an alert that shows up in the bell within ~45s of the next scrape |
-| F6 | Hardening | Accessibility pass, empty/error/loading states audit, coverage to ≥ 80%, route-level code splitting (the bundle was 580 kB / 183 kB gzip as a single chunk at F2), README frontend section, CSP verified in the prod image | All CI jobs green; Lighthouse accessibility ≥ 95 on the main pages |
+| F6 | Hardening | Accessibility pass, empty/error/loading states audit, coverage to ≥ 80%, route-level code splitting (the bundle was 580 kB / 183 kB gzip as a single chunk at F2 and 1,086 kB / 326 kB by F5; after splitting, the initial chunk is 497 kB / 158 kB, with Recharts and the form stack loaded on demand), README frontend section, CSP verified in the prod image | All CI jobs green; Lighthouse accessibility ≥ 95 on the main pages |
 
 ## 15. Future Work & Open Questions
 

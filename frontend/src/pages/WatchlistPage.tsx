@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Plus } from "lucide-react";
 import { useWatchSummary } from "@/api/queries/watches";
@@ -12,12 +12,14 @@ import {
   type SortKey,
   type SortState,
 } from "@/components/watches/sortWatches";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { WatchCard } from "@/components/watches/WatchCard";
 import { WatchTable } from "@/components/watches/WatchTable";
 
 const LIMIT = 50;
 
 export function WatchlistPage() {
+  useDocumentTitle("Watchlist");
   const { open } = useAddProductDialog();
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number.parseInt(params.get("page") ?? "1", 10) || 1);
@@ -50,6 +52,22 @@ export function WatchlistPage() {
     );
 
   const total = data?.total ?? 0;
+  const loadedTotal = data?.total;
+
+  // Deleting the last row of the last page leaves the URL past the end: step back.
+  useEffect(() => {
+    if (loadedTotal === undefined || page <= 1 || offset < loadedTotal) return;
+    const lastPage = Math.max(1, Math.ceil(loadedTotal / LIMIT));
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (lastPage <= 1) next.delete("page");
+        else next.set("page", String(lastPage));
+        return next;
+      },
+      { replace: true },
+    );
+  }, [loadedTotal, page, offset, setParams]);
 
   return (
     <div className="space-y-4">

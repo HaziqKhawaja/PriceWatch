@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { RouterProvider, createMemoryRouter } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "@/App";
 import { api } from "@/api/client";
 import { routes } from "@/router";
@@ -44,6 +44,20 @@ function signedOut() {
     ),
   );
 }
+
+// Routes are lazy; compile the page modules once up front so the first test's
+// findBy* timeouts measure routing, not Vite's cold transform of the page chunks.
+beforeAll(async () => {
+  await Promise.all([
+    import("@/pages/LoginPage"),
+    import("@/pages/RegisterPage"),
+    import("@/pages/WatchlistPage"),
+    import("@/pages/ProductPage"),
+    import("@/pages/NotificationsPage"),
+    import("@/pages/NotFoundPage"),
+    import("@/components/products/AddProductDialog"),
+  ]);
+}, 30_000);
 
 afterEach(() => {
   document.cookie = "pw_csrf=; max-age=0; path=/";

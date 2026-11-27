@@ -41,7 +41,7 @@ export function ProductHeader({
         </span>
         <StockBadge inStock={product.in_stock} />
         {isAllTimeLow && (
-          <Badge className="bg-price-down text-white hover:bg-price-down">
+          <Badge className="bg-price-down text-background hover:bg-price-down">
             All-time low
           </Badge>
         )}

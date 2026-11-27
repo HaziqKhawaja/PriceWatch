@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import type { Watch, WatchCreate, WatchUpdate } from "@/api/queries/watches";
 
 export const INVALID_PRICE_MESSAGE = "Enter a price like 34.99";

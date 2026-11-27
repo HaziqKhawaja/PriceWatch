@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   computeYDomain,
+  computeYTicks,
+  isTargetInView,
+  niceStep,
   formatTooltipDate,
   formatXTick,
   formatYTick,
@@ -24,15 +27,38 @@ describe("chartFormat", () => {
   it("formats y ticks", () => {
     expect(formatYTick(39.99)).toBe("$39.99");
     expect(formatYTick(1234.4)).toBe("$1,234");
+    expect(formatYTick(140)).toBe("$140");
   });
 
   it("pads the y domain by 5% including the target", () => {
-    expect(computeYDomain([100, 200], null)).toEqual([95, 205]);
-    const [lo, hi] = computeYDomain([100, 200], 50);
-    expect(lo).toBeCloseTo(42.5);
-    expect(hi).toBeCloseTo(207.5);
+    // Padded 5%, then rounded out to a nice step.
+    expect(computeYDomain([100, 200], null)).toEqual([75, 225]);
+    expect(computeYDomain([117.57, 135.29], null)).toEqual([115, 140]);
+    // Target in view is included in the domain.
+    expect(computeYDomain([100, 200], 50)).toEqual([0, 250]);
+    // Target far outside the prices is left off so the line isn't squashed.
+    expect(computeYDomain([117.57, 135.29], 999)).toEqual([115, 140]);
     expect(computeYDomain([10, 10], null)).toEqual([9, 11]);
     expect(computeYDomain([], null)).toEqual([0, 1]);
+  });
+
+  it("decides whether the target fits on the price scale", () => {
+    expect(isTargetInView([117.57, 135.29], 110)).toBe(true);
+    expect(isTargetInView([117.57, 135.29], 90)).toBe(true);
+    expect(isTargetInView([117.57, 135.29], 999)).toBe(false);
+    expect(isTargetInView([117.57, 135.29], 20)).toBe(false);
+    expect(isTargetInView([117.57, 135.29], null)).toBe(false);
+    expect(isTargetInView([], 10)).toBe(false);
+  });
+
+  it("generates nice ticks across the domain", () => {
+    expect(computeYTicks([115, 140])).toEqual([115, 120, 125, 130, 135, 140]);
+    expect(computeYTicks([75, 225])).toEqual([75, 100, 125, 150, 175, 200, 225]);
+    expect(computeYTicks([9, 11])).toEqual([9, 9.5, 10, 10.5, 11]);
+  });
+
+  it("rounds steps to 1/2/2.5/5 × 10^n", () => {
+    expect([0.4, 3.9, 22, 27.5, 70, 0].map(niceStep)).toEqual([0.5, 5, 25, 50, 100, 1]);
   });
 
   it("summarizes a series", () => {

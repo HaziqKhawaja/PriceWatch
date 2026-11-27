@@ -1,0 +1,280 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { Route, Routes } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import type { Watch, WatchSummary } from "@/api/queries/watches";
+import { AppShell } from "@/components/layout/AppShell";
+import { note, pageOf } from "@/components/notifications/fixtures";
+import { NotificationBell } from "@/components/notifications/NotificationBell";
+import { AddProductDialogProvider } from "@/components/products/AddProductDialogProvider";
+import { EditWatchSheet } from "@/components/watches/EditWatchSheet";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { LoginPage } from "@/pages/LoginPage";
+import { NotificationsPage } from "@/pages/NotificationsPage";
+import { ProductPage } from "@/pages/ProductPage";
+import { RegisterPage } from "@/pages/RegisterPage";
+import { WatchlistPage } from "@/pages/WatchlistPage";
+import { expectNoAxeViolations } from "./axe";
+import { server } from "./server";
+import { renderWithProviders } from "./utils";
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+  Toaster: () => null,
+}));
+
+const user = { id: 1, email: "ada@example.com", role: "user", created_at: "2026-01-01" };
+
+function summary(id: number, title: string, over: Partial<WatchSummary> = {}) {
+  return {
+    id,
+    product_id: id + 100,
+    product: { id: id + 100, title, url: "u", current_price: "39.99", in_stock: true },
+    target_price: "35.00",
+    notify_on_restock: true,
+    webhook_url: null,
+    active: true,
+    price_alert_active: true,
+    created_at: "2026-11-01T00:00:00Z",
+    retailer: { id: 1, name: "ShopAlpha", domain: "shopalpha.mock" },
+    last_scraped_at: null,
+    trend: {
+      days: 30,
+      points: [
+        { date: "2026-10-01", price: 45 },
+        { date: "2026-10-02", price: 40 },
+      ],
+      pct_change: -11.1,
+      is_all_time_low: false,
+    },
+    ...over,
+  } as WatchSummary;
+}
+
+function serveWatches(items: WatchSummary[]) {
+  server.use(
+    http.get("*/api/v1/watches/summary", () =>
+      HttpResponse.json({ items, total: items.length, limit: 50, offset: 0 }),
+    ),
+  );
+}
+
+function serveNotifications(items = [note(1), note(2, { type: "restock" })]) {
+  server.use(
+    http.get("*/api/v1/notifications", ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      const limit = Number(q.get("limit"));
+      return HttpResponse.json(pageOf(items.slice(0, limit), items.length, 0, limit));
+    }),
+  );
+}
+
+const PRODUCT = {
+  id: 4,
+  retailer: { id: 1, name: "ShopAlpha", domain: "shopalpha.mock" },
+  url: "http://shopalpha.mock:8080/items/1001",
+  title: "Aurora Headphones",
+  external_id: "1001",
+  current_price: "105.76",
+  in_stock: true,
+  last_scraped_at: "2026-11-27T08:00:00Z",
+  created_at: "2026-11-01T00:00:00Z",
+};
+
+describe("accessibility (axe)", () => {
+  it("Login page", async () => {
+    const { container } = renderWithProviders(<LoginPage />, { route: "/login" });
+    await expectNoAxeViolations(container);
+  });
+
+  it("Login page with validation errors", async () => {
+    const { container } = renderWithProviders(<LoginPage />, { route: "/login" });
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByText("Enter your email");
+    await expectNoAxeViolations(container);
+  });
+
+  it("Register page", async () => {
+    const { container } = renderWithProviders(<RegisterPage />, { route: "/register" });
+    await expectNoAxeViolations(container);
+  });
+
+  it("Watchlist with rows", async () => {
+    serveNotifications();
+    serveWatches([
+      summary(1, "Acme Kettle"),
+      summary(2, "Bright Lamp", { active: false }),
+    ]);
+    const { container } = renderWithProviders(
+      <TooltipProvider>
+        <AddProductDialogProvider>
+          <WatchlistPage />
+        </AddProductDialogProvider>
+      </TooltipProvider>,
+    );
+    await within(await screen.findByRole("table")).findByText("Acme Kettle");
+    await screen.findByRole("region", { name: "Unread alerts" });
+    await expectNoAxeViolations(container);
+  });
+
+  it("Watchlist empty state", async () => {
+    serveWatches([]);
+    const { container } = renderWithProviders(
+      <AddProductDialogProvider>
+        <WatchlistPage />
+      </AddProductDialogProvider>,
+    );
+    await screen.findByText(/not watching anything yet/);
+    await expectNoAxeViolations(container);
+  });
+
+  it("Product page with chart", async () => {
+    server.use(
+      http.get("*/api/v1/products/4", () => HttpResponse.json(PRODUCT)),
+      http.get("*/api/v1/products/4/trends", () =>
+        HttpResponse.json({
+          product_id: 4,
+          days: 90,
+          include_outliers: false,
+          series: [
+            { date: "2026-11-25", price: 120, ma_7: 120, ma_30: 120, in_stock: true },
+            { date: "2026-11-27", price: 105.76, ma_7: 113, ma_30: 113, in_stock: true },
+          ],
+          stats: {
+            current: 105.76,
+            min: 105.76,
+            max: 120,
+            mean: 113,
+            pct_change: -11.9,
+            is_all_time_low: true,
+            vs_30d_avg_pct: -7.1,
+          },
+        }),
+      ),
+      http.get("*/api/v1/watches", () =>
+        HttpResponse.json({
+          items: [
+            {
+              id: 5,
+              product_id: 4,
+              target_price: "110.00",
+              notify_on_restock: true,
+              webhook_url: null,
+              active: true,
+              price_alert_active: true,
+              created_at: "2026-11-01T00:00:00Z",
+            },
+          ],
+          total: 1,
+          limit: 200,
+          offset: 0,
+        }),
+      ),
+    );
+    const { container } = renderWithProviders(
+      <TooltipProvider>
+        <Routes>
+          <Route path="/products/:productId" element={<ProductPage />} />
+        </Routes>
+      </TooltipProvider>,
+      { route: "/products/4" },
+    );
+    await screen.findByRole("figure", { name: "Price history chart" });
+    await expectNoAxeViolations(container);
+  });
+
+  it("Notifications inbox with items", async () => {
+    serveNotifications();
+    const { container } = renderWithProviders(
+      <TooltipProvider>
+        <NotificationsPage />
+      </TooltipProvider>,
+      { route: "/notifications" },
+    );
+    await screen.findAllByRole("listitem");
+    await expectNoAxeViolations(container);
+  });
+
+  it("Notifications inbox empty", async () => {
+    const { container } = renderWithProviders(
+      <TooltipProvider>
+        <NotificationsPage />
+      </TooltipProvider>,
+      { route: "/notifications" },
+    );
+    await screen.findByText(/No alerts yet/);
+    await expectNoAxeViolations(container);
+  });
+
+  it("EditWatchSheet open", async () => {
+    renderWithProviders(
+      <EditWatchSheet
+        open
+        onOpenChange={() => {}}
+        productTitle="Acme Kettle"
+        productId={3}
+        watch={
+          {
+            id: 7,
+            product_id: 3,
+            target_price: "35.00",
+            notify_on_restock: false,
+            webhook_url: null,
+            active: true,
+          } as Watch
+        }
+      />,
+    );
+    const dialog = await screen.findByRole("dialog");
+    await expectNoAxeViolations(dialog);
+  });
+
+  it("AddProductDialog open", async () => {
+    renderWithProviders(
+      <AddProductDialogProvider>
+        <OpenAdd />
+      </AddProductDialogProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a product" });
+    await expectNoAxeViolations(dialog);
+  });
+
+  it("Notification bell popover open", async () => {
+    serveNotifications();
+    const { container } = renderWithProviders(<NotificationBell />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Alerts, 2 unread/ }),
+    );
+    const popover = await screen.findByRole("dialog");
+    await within(popover).findAllByRole("listitem");
+    await expectNoAxeViolations(popover);
+    await expectNoAxeViolations(container);
+  });
+
+  it("AppShell", async () => {
+    serveNotifications();
+    server.use(http.get("*/api/v1/auth/me", () => HttpResponse.json(user)));
+    const { container } = renderWithProviders(
+      <TooltipProvider>
+        <AddProductDialogProvider>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route index element={<h1>Home</h1>} />
+            </Route>
+          </Routes>
+        </AddProductDialogProvider>
+      </TooltipProvider>,
+    );
+    await screen.findByText("ada@example.com");
+    await waitFor(() => expect(screen.getByRole("main")).toBeInTheDocument());
+    await expectNoAxeViolations(container);
+  });
+});
+
+import { useAddProductDialog } from "@/components/products/add-product-context";
+function OpenAdd() {
+  const { open } = useAddProductDialog();
+  return <button onClick={open}>open</button>;
+}

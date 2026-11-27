@@ -5,23 +5,35 @@ import { RouteErrorPage } from "@/components/ErrorBoundary";
 import { AppShell } from "@/components/layout/AppShell";
 import { AddProductDialogProvider } from "@/components/products/AddProductDialogProvider";
 import { RootLayout } from "@/components/layout/RootLayout";
-import { LoginPage } from "@/pages/LoginPage";
-import { NotFoundPage } from "@/pages/NotFoundPage";
-import { NotificationsPage } from "@/pages/NotificationsPage";
-import { ProductPage } from "@/pages/ProductPage";
-import { RegisterPage } from "@/pages/RegisterPage";
-import { WatchlistPage } from "@/pages/WatchlistPage";
+import { FullPageSpinner } from "@/components/FullPageSpinner";
+
+// Pages load on demand so the initial bundle only carries the shell; Recharts
+// (watchlist sparklines, product chart) lands in the chunks that need it.
+const lazyPage = {
+  login: () => import("@/pages/LoginPage").then((m) => ({ Component: m.LoginPage })),
+  register: () =>
+    import("@/pages/RegisterPage").then((m) => ({ Component: m.RegisterPage })),
+  watchlist: () =>
+    import("@/pages/WatchlistPage").then((m) => ({ Component: m.WatchlistPage })),
+  product: () =>
+    import("@/pages/ProductPage").then((m) => ({ Component: m.ProductPage })),
+  notifications: () =>
+    import("@/pages/NotificationsPage").then((m) => ({ Component: m.NotificationsPage })),
+  notFound: () =>
+    import("@/pages/NotFoundPage").then((m) => ({ Component: m.NotFoundPage })),
+};
 
 export const routes: RouteObject[] = [
   {
     element: <RootLayout />,
     errorElement: <RouteErrorPage />,
+    hydrateFallbackElement: <FullPageSpinner />,
     children: [
       {
         element: <RedirectIfAuthed />,
         children: [
-          { path: "/login", element: <LoginPage /> },
-          { path: "/register", element: <RegisterPage /> },
+          { path: "/login", lazy: lazyPage.login },
+          { path: "/register", lazy: lazyPage.register },
         ],
       },
       {
@@ -34,14 +46,14 @@ export const routes: RouteObject[] = [
               </AddProductDialogProvider>
             ),
             children: [
-              { index: true, element: <WatchlistPage /> },
-              { path: "/products/:productId", element: <ProductPage /> },
-              { path: "/notifications", element: <NotificationsPage /> },
+              { index: true, lazy: lazyPage.watchlist },
+              { path: "/products/:productId", lazy: lazyPage.product },
+              { path: "/notifications", lazy: lazyPage.notifications },
             ],
           },
         ],
       },
-      { path: "*", element: <NotFoundPage /> },
+      { path: "*", lazy: lazyPage.notFound },
     ],
   },
 ];

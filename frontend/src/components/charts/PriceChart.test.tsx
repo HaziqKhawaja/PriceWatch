@@ -35,6 +35,16 @@ describe("PriceChart", () => {
     expect(screen.queryByText(/Target \$/)).not.toBeInTheDocument();
   });
 
+  it("notes a far-off target in text instead of drawing it", () => {
+    const { rerender } = render(
+      <PriceChart series={series} targetPrice={999} rangeKey="90d" />,
+    );
+    expect(screen.getByText("Target $999.00 is above this range")).toBeInTheDocument();
+    expect(screen.queryByText("Target $999.00")).not.toBeInTheDocument();
+    rerender(<PriceChart series={series} targetPrice={1} rangeKey="90d" />);
+    expect(screen.getByText("Target $1.00 is below this range")).toBeInTheDocument();
+  });
+
   it("shows a message with fewer than 2 points", () => {
     render(<PriceChart series={[series[0]!]} targetPrice={null} rangeKey="30d" />);
     expect(screen.getByText(/Not enough history yet/)).toBeInTheDocument();

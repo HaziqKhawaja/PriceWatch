@@ -2,10 +2,12 @@ import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { useRegister } from "@/api/queries/auth";
 import { AuthLayout, SubmitButton, TextField } from "@/auth/AuthFormParts";
+import { emailSchema } from "@/auth/emailSchema";
 import { nextQuery, safeNext } from "@/auth/safeNext";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   Card,
@@ -17,10 +19,7 @@ import {
 
 const schema = z
   .object({
-    email: z
-      .string()
-      .min(1, "Enter your email")
-      .pipe(z.email("Enter a valid email address")),
+    email: emailSchema,
     password: z
       .string()
       .min(8, "Password must be at least 8 characters")
@@ -34,6 +33,7 @@ const schema = z
 type FormValues = z.infer<typeof schema>;
 
 export function RegisterPage() {
+  useDocumentTitle("Create account");
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const registerUser = useRegister();

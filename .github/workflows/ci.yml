@@ -83,6 +83,8 @@ jobs:
         run: npm run typecheck
       - name: Format check
         run: npm run format:check
+      - name: CSP hash matches inline theme script
+        run: npm run check:csp
       - name: Test
         run: npm run test:coverage
       - name: Build
