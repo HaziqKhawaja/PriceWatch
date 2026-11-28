@@ -1235,12 +1235,12 @@ Also in production mode: `/docs`, `/redoc` and `/openapi.json` are disabled (`ma
 
 ### 17.3 Auth abuse protection
 
-- **Login:** at most 5 failed attempts per email per 15 minutes, and at most 20 attempts per client IP per 15 minutes. Beyond that, `429` with `Retry-After` and detail `"Too many login attempts"`. A successful login clears that email's failure count.
-- **Register:** at most 5 per client IP per hour, `429` as above.
+- **Login:** at most 5 failed attempts per email per 15 minutes, and at most 20 attempts per client IP per 15 minutes. Beyond that, `429` with a `Retry-After` header (seconds) and detail `"Too many login attempts. Try again in N minutes."` (N rounded up, minimum 1, `minute` when N is 1). A successful login clears that email's failure count.
+- **Register:** at most 5 per client IP per hour, `429` as above with detail `"Too many sign-up attempts. Try again in N minutes."`. Order: closed (403) is checked first, then the limit.
 - **`REGISTRATION_ENABLED`** (default `true`; production launches with it on). When `false`, `POST /auth/register` returns `403` `"Registration is closed"`. The admin account is still seeded from `ADMIN_EMAIL`/`ADMIN_PASSWORD`.
 - Counters are in memory. That is correct only because production runs exactly one machine (17.1). Moving to several machines would require moving them to Postgres.
 - **Client IP** comes from `X-Forwarded-For` (uvicorn `--proxy-headers --forwarded-allow-ips='*'`, set in the entrypoint). Vercel overwrites that header with the real client IP. A client calling `fly.dev` directly can spoof it, which is why the per-email limit is the real brute-force guard.
-- **Frontend:** the login and register forms show the `429` message with the wait time rounded up to minutes. The register form shows "Registration is closed" on `403`.
+- **Frontend:** no code change is needed: both forms already show the server's `detail` as the form error for statuses they don't special-case. Tests cover the `429` and `403` messages.
 
 ### 17.4 Vercel configuration (`frontend/vercel.json`)
 
