@@ -69,3 +69,34 @@ def test_0003_downgrade_fills_null_stock_and_upgrades_again(engine: Engine) -> N
 
     cols = {c["name"] for c in inspect(engine).get_columns("products")}
     assert {"scrape_status", "next_scrape_at", "consecutive_failures"} <= cols
+
+
+def test_0004_adds_currency_with_usd_default_and_check(engine: Engine) -> None:
+    import pytest
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    with engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO retailers (name, domain, scraper_key) VALUES ('C', 'cur.mock', 'x')")
+        )
+        conn.execute(
+            text(
+                "INSERT INTO products (retailer_id, url, title) "
+                "SELECT id, 'http://cur.mock/1', 'T' FROM retailers WHERE domain = 'cur.mock'"
+            )
+        )
+        assert conn.scalar(text("SELECT currency FROM products WHERE title = 'T'")) == "USD"
+        conn.execute(text("DELETE FROM products WHERE title = 'T'"))
+        conn.execute(text("DELETE FROM retailers WHERE domain = 'cur.mock'"))
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO retailers (name, domain, scraper_key) VALUES ('C', 'cur2.mock', 'x')")
+        )
+        conn.execute(
+            text(
+                "INSERT INTO products (retailer_id, url, title, currency) "
+                "SELECT id, 'http://cur2.mock/1', 'T', 'EUR' FROM retailers "
+                "WHERE domain = 'cur2.mock'"
+            )
+        )

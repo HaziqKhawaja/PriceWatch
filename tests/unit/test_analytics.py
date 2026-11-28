@@ -7,6 +7,7 @@ import pytest
 from app.services.analytics import (
     COLUMNS,
     add_moving_averages,
+    build_hourly_trends,
     build_trends,
     compute_stats,
     filter_outliers,
@@ -283,3 +284,55 @@ def test_build_trends_all_unknown_stock():
     history = snapshots_to_frame([(ts(1), 10.0, None), (ts(2), 11.0, None)])
     series = build_trends(history, days=90, now=ts(2, 12)).series
     assert series["in_stock"].tolist() == [None, None]
+
+
+def test_build_hourly_trends_raw_points_with_carry_in():
+    rows = [
+        (ts(29, 0), 40.0, True),  # before the window -> carried in at the cutoff
+        (ts(30, 18), 42.0, True),
+        (ts(31, 0), 41.0, False),
+        (ts(31, 6), 39.0, None),
+        (ts(31, 13), 99.0, True),  # after `now` -> excluded
+    ]
+    result = build_hourly_trends(snapshots_to_frame(rows), hours=24, now=NOW)
+    series = result.series
+    assert list(series.columns) == ["date", "price", "ma_7", "ma_30", "in_stock"]
+    assert list(series["date"]) == [
+        "2026-03-30T12:00:00+00:00",
+        "2026-03-30T18:00:00+00:00",
+        "2026-03-31T00:00:00+00:00",
+        "2026-03-31T06:00:00+00:00",
+    ]
+    assert list(series["price"]) == [40.0, 42.0, 41.0, 39.0]
+    assert list(series["in_stock"]) == [True, True, False, None]
+    assert result.stats["min"] == 39.0
+    assert result.stats["max"] == 42.0
+    assert result.stats["current"] == 39.0
+    assert result.stats["pct_change"] == -2.5
+    assert series["ma_7"].notna().all()
+
+
+def test_build_hourly_trends_no_carry_in_without_earlier_data():
+    rows = [(ts(31, 6), 10.0, True), (ts(31, 9), 12.0, True)]
+    result = build_hourly_trends(snapshots_to_frame(rows), hours=24, now=NOW)
+    assert list(result.series["price"]) == [10.0, 12.0]
+
+
+def test_build_hourly_trends_empty():
+    result = build_hourly_trends(snapshots_to_frame([]), hours=24, now=NOW)
+    assert result.series.empty
+    assert all(v is None for v in result.stats.values())
+
+
+def test_build_hourly_trends_stable_price_still_spans_window():
+    rows = [(ts(25), 20.0, True)]
+    result = build_hourly_trends(snapshots_to_frame(rows), hours=24, now=NOW)
+    # Only the carry-in point: the chart shows "not enough history" for a single point.
+    assert list(result.series["price"]) == [20.0]
+
+
+def test_build_hourly_trends_collapses_duplicate_timestamps():
+    sub_second = ts(31, 6) + timedelta(microseconds=400_000)
+    rows = [(ts(31, 6), 10.0, True), (sub_second, 11.0, True), (ts(31, 9), 12.0, True)]
+    result = build_hourly_trends(snapshots_to_frame(rows), hours=24, now=NOW)
+    assert list(result.series["price"]) == [11.0, 12.0]

@@ -81,6 +81,7 @@ export function WatchRowMenu({ watch }: { watch: WatchSummary }) {
         productTitle={title}
         watch={watch}
         productId={watch.product_id}
+        currency={watch.product.currency}
         stockUnknown={watch.product.in_stock === null && Boolean(watch.last_scraped_at)}
       />
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>

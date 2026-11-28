@@ -39,7 +39,7 @@ PriceWatch is a REST API that tracks price and stock of products across retailer
 - No frontend UI in this document. The web UI is specified separately in [FRONTEND_SPEC.md](FRONTEND_SPEC.md).
 - No scraping of real retailers; v1 targets three bundled mock retailers. Real retailer support is specified in [section 16](#16-real-retailer-scraping-v2).
 - No Celery or Redis; scheduling runs in-process.
-- No multi-currency support; all prices are USD.
+- Each product has one currency, USD or CAD, fixed when it is added. There is no conversion and there are no exchange rates; other currencies are rejected.
 
 ## 2. Tech Stack
 
@@ -110,7 +110,7 @@ class ScrapeResult:
     in_stock: bool
     title: str
     external_id: str | None     # retailer SKU, stored in products.external_id
-    currency: str = "USD"
+    currency: str | None = "USD"  # None = unspecified dollars (a "$" price with no currency code)
 
 class ParseError(Exception): ...
 
@@ -176,7 +176,7 @@ PriceWatch/
 
 ## 4. Data Model
 
-All timestamps are `timestamptz`; all money columns are `Numeric(10,2)` (USD). Primary keys are integer identities named `id`. Managed by Alembic.
+All timestamps are `timestamptz`; all money columns are `Numeric(10,2)` in the owning product's currency (`products.currency`, `USD` or `CAD`, default `USD`, check-constrained; migration 0004). Primary keys are integer identities named `id`. Managed by Alembic.
 
 ### 4.1 `users`
 
@@ -314,7 +314,7 @@ All logic lives in `app/services/analytics.py` as pure functions that take a Dat
 3. **Moving averages** — 7-day and 30-day rolling means over the daily series, `min_periods=1`.
 4. **Stats** — computed over the window: `current`, `min`, `max`, `mean`, `pct_change` over the window (first to last daily price), `is_all_time_low` flag, and current price vs 30-day average.
 
-**Query parameters**: `days` (window, default 90, range 1–3650), `include_outliers` (default false).
+**Query parameters**: `days` (window, default 90, range 1–3650), `hours` (optional, range 1–168; switches to the hourly mode below and overrides `days`), `include_outliers` (default false).
 
 **Windowing rules**
 
@@ -322,12 +322,21 @@ All logic lives in `app/services/analytics.py` as pure functions that take a Dat
 - The window is the last `days` calendar days (UTC) ending today. The series never extends past the last observed day.
 - `include_outliers=true` skips filtering entirely (including the `price <= 0` rule). If that makes a percentage's base 0, the percentage is `null`.
 
+**Hourly mode** (`hours=N`, `build_hourly_trends`; used by the product page's 24H range)
+
+- No daily resample. The series is the outlier-filtered raw snapshots with `now − N hours ≤ scraped_at ≤ now`, oldest first.
+- Each point's `date` is the snapshot's full ISO timestamp (`"2026-11-27T03:15:08+00:00"`) instead of a calendar date. Snapshots that fall in the same second collapse to one point (the last).
+- If a snapshot exists before the window, a **carry-in** point at the window start holds its price and stock, so the line spans the whole window.
+- `ma_7` / `ma_30` are the daily moving averages for the point's UTC day. Stats are computed over the hourly points; `is_all_time_low` still uses full history.
+- The response's `hours` is N and `days` is `ceil(N / 24)`. In daily mode `hours` is `null`.
+
 **Trends output shape**
 
 ```json
 {
   "product_id": 12,
   "days": 90,
+  "hours": null,
   "include_outliers": false,
   "series": [
     {
@@ -389,7 +398,7 @@ This fires once per drop below target and never repeats while the price stays th
   "target_price": 50.00,
   "previous_price": 54.99,
   "in_stock": true,
-  "currency": "USD",
+  "currency": "USD",  // the product's currency: "USD" or "CAD"
   "triggered_at": "2026-11-26T14:03:11Z"
 }
 ```
@@ -473,7 +482,7 @@ All routes live under `/api/v1`, except `GET /health`. Auth is a JWT, sent as a 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | GET | `/products/{id}/history` | user | Raw `price_snapshots`, paginated, newest first. |
-| GET | `/products/{id}/trends` | user | Normalized series plus stats. Query: `days` (default 90), `include_outliers` (default `false`). |
+| GET | `/products/{id}/trends` | user | Normalized series plus stats. Query: `days` (default 90), `hours` (1–168, raw snapshots instead of daily points), `include_outliers` (default `false`). |
 | GET | `/products/{id}/history.csv` | user | CSV export (Pandas `to_csv`). `?normalized=true` for the normalized series; default is raw. Also accepts `days` and `include_outliers` when normalized. |
 
 ### 9.6 Watches
@@ -542,6 +551,7 @@ Unsupported domain:
 {
   "product_id": 17,
   "days": 7,
+  "hours": null,
   "include_outliers": false,
   "series": [
     { "date": "2026-11-09", "price": 139.99, "ma_7": 139.99, "ma_30": 139.99, "in_stock": true },
@@ -863,7 +873,7 @@ jobs:
 
 5. **Analytics, trends, CSV.**
    - `services/analytics.py` implements outlier filter, daily resample with forward-fill, 7/30-day MAs, and stats, with unit tests for gaps, outliers, single-point, and empty input.
-   - `GET /products/{id}/trends` returns the documented shape and respects `days` and `include_outliers`.
+   - `GET /products/{id}/trends` returns the documented shape and respects `days`, `hours` and `include_outliers`.
    - `history.csv` returns raw or normalized data with correct headers and content type.
 
 6. **Watches, alerts, webhooks.**
@@ -883,7 +893,7 @@ jobs:
 Out of scope for v1 (see non-goals), candidates for later:
 
 - **Real retailer adapters:** now specified in [section 16](#16-real-retailer-scraping-v2). Proxy and anti-bot evasion stay out of scope permanently.
-- **Multi-currency:** add a currency column to snapshots and conversion rates. v1 is USD only.
+- **Multi-currency:** add a currency column to snapshots and conversion rates. Currency is per product (USD or CAD) with no conversion.
 - **Email alerts:** an additional notification channel beside DB records and webhooks.
 - **Frontend dashboard:** charts over `/trends`; v1 is API only.
 - **Per-product scrape intervals:** replace the single global interval with adaptive or per-product scheduling.
@@ -911,7 +921,7 @@ PriceWatch is a personal / portfolio tool: a few dozen products, checked every 6
 - **Back off, don't evade.** A 429 response slows PriceWatch down; a 403 or CAPTCHA page stops it. No proxies, no headless browser, no CAPTCHA solving. These are permanent non-goals, not deferred work.
 - **Prefer official APIs** where a retailer offers one (Best Buy now; Amazon if access is ever obtained).
 - **Never guess a price.** If a page can't be read confidently, the URL is rejected with a specific reason instead of saving a possibly wrong number.
-- **USD only** (unchanged from v1). Non-USD offers are rejected.
+- **USD or CAD** per product, no conversion. Offers in any other currency are rejected. A "$" price with no currency code is unspecified dollars: new products resolve it by domain (host ending in `.ca` is CAD, else USD); re-scrapes keep the stored currency. A re-scrape that returns a different explicit currency fails with `currency_changed` (no snapshot is written).
 
 ### 16.2 Retailer support
 
@@ -1018,7 +1028,7 @@ Both structured-data parsers live in `app/scrapers/structured_data.py`. The exis
    - A list of offers that all have the same price and currency is treated as one offer.
    - Several offers with different prices fail with `variant_required`.
    - An `AggregateOffer` (a low/high price range) fails with `ambiguous_price`.
-4. `priceCurrency` must be `USD`; a missing currency is assumed to be USD only when the price text contains `$`. Anything else fails with `unsupported_currency`.
+4. `priceCurrency` must be `USD` or `CAD`; a missing currency is accepted as unspecified dollars (`currency=None`) only when the price text contains `$`. Anything else fails with `unsupported_currency`.
 5. Availability is read from `availability`: `InStock`, `LimitedAvailability` and `OnlineOnly` mean in stock; any other value means out of stock. **A missing availability is not an error:** the price is recorded with `in_stock = null` (stock unknown), and the UI tells the user that the store doesn't publish stock data. The reverse case is rejected: if a page has availability but no usable price, the result is `no_price` (add) or `parse_failed` (scheduled scrape). The same rule applies to every strategy: price is required, stock is optional.
 6. Title comes from `name`, and `external_id` from `sku`, then `gtin*`, then `productID`.
 
@@ -1035,7 +1045,7 @@ No regex or price-text heuristics are used outside structured data.
   - If the URL has `?variant=<id>`, that variant is tracked.
   - Otherwise, if the product has one variant, or all its variants have the same price, that price is tracked; in stock means any variant is available.
   - Otherwise the URL is rejected with `variant_required` ("select a size/colour on the store page and paste that URL").
-- **Currency:** checked once at add time from the product page's JSON-LD `priceCurrency` or `og:price:currency` meta tag. Non-USD fails with `unsupported_currency`.
+- **Currency:** checked once at add time from the product page's JSON-LD `priceCurrency` or `og:price:currency` meta tag. Anything other than USD or CAD fails with `unsupported_currency`; the page currency is passed through to the result (the `.js` endpoint has none).
 - **Scheduled scrapes** use only the `.js` endpoint.
 
 #### 16.4.3 Best Buy
@@ -1090,7 +1100,8 @@ Before matching, the URL is normalized as in section 5 and the tracking paramete
 | `no_product_data` | 400 | The page has no schema.org Product data. This replaces v1's "unsupported retailer", because any domain is now tried. |
 | `ambiguous_price` | 400 | Several products or a price range on the page. |
 | `variant_required` | 400 | Several variants with different prices and none selected. |
-| `unsupported_currency` | 400 | The price is not in USD. |
+| `unsupported_currency` | 400 | The price is not in USD or CAD. |
+| `currency_changed` | n/a | Re-scrape only: the store now reports a different currency than the product's (product becomes `parse_failed`). |
 | `no_price` | 400 | Product data (and possibly stock status) was found, but no usable price. |
 | `offsite_redirect` | 400 | The URL redirects to a different site. |
 | `unsupported_retailer` | 400 | The store exists in PriceWatch but an admin has disabled it. |
@@ -1150,7 +1161,7 @@ New dependency: `protego`.
 ### 16.10 Testing
 
 - **No live network in the test suite** (unchanged): the `responses` mock fails any unmatched request.
-- **Fixtures:** real pages are captured manually once (`tests/fixtures/html/real/<retailer>_<case>.html`, and `tests/fixtures/json/bestbuy_*.json`) and trimmed to the relevant markup. Cases: in stock, out of stock, multiple variants, non-USD, no structured data, CAPTCHA page.
+- **Fixtures:** real pages are captured manually once (`tests/fixtures/html/real/<retailer>_<case>.html`, and `tests/fixtures/json/bestbuy_*.json`) and trimmed to the relevant markup. Cases: in stock, out of stock, multiple variants, non-USD/CAD, no structured data, CAPTCHA page.
 - **Unit tests cover:**
   - robots.txt allow/disallow, wildcards, the `PriceWatch` token, Crawl-delay, and the 4xx/5xx/429 fallbacks
   - SSRF on the first request and on redirect hops, and offsite redirects

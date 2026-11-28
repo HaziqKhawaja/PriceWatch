@@ -24,6 +24,13 @@ describe("chartFormat", () => {
     expect(formatTooltipDate("2026-11-01")).toBe("Nov 1, 2026");
   });
 
+  it("formats hourly points in local time", () => {
+    const iso = new Date(2026, 10, 27, 15, 5).toISOString();
+    expect(formatXTick(iso, "24h")).toBe("3 PM");
+    expect(formatTooltipDate(iso)).toBe("Nov 27, 3:05 PM");
+    expect(summarizeSeries([1, 2], "24h")).toContain("over the last 24 hours");
+  });
+
   it("formats y ticks", () => {
     expect(formatYTick(39.99)).toBe("$39.99");
     expect(formatYTick(1234.4)).toBe("$1,234");

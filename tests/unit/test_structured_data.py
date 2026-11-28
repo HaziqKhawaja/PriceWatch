@@ -50,6 +50,16 @@ def test_microdata_out_of_stock_and_product_id():
     assert result.price == Decimal("32.99")
 
 
+def test_explicit_cad_is_accepted():
+    result = extract_product(product_ld('{"price": "10", "priceCurrency": "cad"}'))
+    assert result.currency == "CAD"
+
+
+def test_dollar_price_without_currency_is_unspecified():
+    result = extract_product(product_ld('{"price": "$10.00"}'))
+    assert result.currency is None
+
+
 def test_microdata_text_price_with_dollar_and_no_currency():
     html = (
         '<div itemscope itemtype="https://schema.org/Product"><b itemprop="name">N</b>'

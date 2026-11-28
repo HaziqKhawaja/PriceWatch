@@ -83,6 +83,16 @@ def test_success_payload(db_session, setup):
 
 
 @responses.activate
+def test_payload_currency_follows_product(db_session, setup):
+    p, w, n = setup()
+    p.currency = "CAD"
+    db_session.flush()
+    responses.post(URL, status=200)
+    webhooks.deliver_notifications(db_session, [n.id])
+    assert json.loads(responses.calls[0].request.body)["currency"] == "CAD"
+
+
+@responses.activate
 def test_http_500(db_session, setup):
     _, _, n = setup()
     responses.post(URL, status=500)

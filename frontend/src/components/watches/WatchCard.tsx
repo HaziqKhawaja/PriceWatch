@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import type { WatchSummary } from "@/api/queries/watches";
 import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { PriceDisplay } from "./PriceDisplay";
 import { StatusBadges } from "./StatusBadges";
 import { ScrapeStatusBadge } from "./ScrapeStatusBadge";
 import { StockBadge } from "./StockBadge";
@@ -14,9 +15,10 @@ export function WatchCard({ watch: w }: { watch: WatchSummary }) {
   const [sparkRef, sparkWidth] = useElementWidth<HTMLDivElement>();
   return (
     <li
+      data-paused={!w.active || undefined}
       className={cn(
         "space-y-3 rounded-lg border bg-card p-3 text-card-foreground",
-        !w.active && "text-muted-foreground",
+        !w.active && "text-muted-foreground opacity-60",
       )}
     >
       <div className="flex items-start justify-between gap-2">
@@ -27,16 +29,26 @@ export function WatchCard({ watch: w }: { watch: WatchSummary }) {
           >
             {w.product.title}
           </Link>
-          <div className="text-xs text-muted-foreground">{w.retailer.name}</div>
+          <a
+            href={w.product.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+          >
+            {w.retailer.name}
+          </a>
         </div>
         <WatchRowMenu watch={w} />
       </div>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="tabular text-lg font-semibold text-foreground">
-          {formatMoney(w.product.current_price)}
-        </span>
+        <PriceDisplay
+          price={w.product.current_price}
+          currency={w.product.currency}
+          target={w.target_price}
+          className="text-lg font-semibold"
+        />
         <span className="tabular text-xs text-muted-foreground">
-          Target {formatMoney(w.target_price)}
+          Target {formatMoney(w.target_price, w.product.currency)}
         </span>
       </div>
       <div className="flex items-center justify-between gap-2">

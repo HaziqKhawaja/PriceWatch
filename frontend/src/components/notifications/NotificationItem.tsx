@@ -30,7 +30,11 @@ export function NotificationItem({
       <span className="sr-only">{label}: </span>
       <span className="min-w-0 flex-1">
         <span className="block">
-          <NotificationMessage message={n.message} price={n.price} />
+          <NotificationMessage
+            message={n.message}
+            price={n.price}
+            currency={n.currency}
+          />
         </span>
         {showTitle && (
           <span className="block truncate text-xs text-muted-foreground">

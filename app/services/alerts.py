@@ -6,8 +6,9 @@ from sqlalchemy.orm import Session
 from app.models import Notification, PriceSnapshot, Product, Watch
 
 
-def _money(value: Decimal) -> str:
-    return f"${value:,.2f}"
+def _money(value: Decimal, currency: str = "USD") -> str:
+    prefix = "CA$" if currency == "CAD" else "$"
+    return f"{prefix}{value:,.2f}"
 
 
 def _last_known_stock(db: Session, current: PriceSnapshot) -> bool | None:
@@ -50,8 +51,8 @@ def evaluate_watches(
                             watch_id=watch.id,
                             type="price_drop",
                             message=(
-                                f"Price dropped to {_money(price)} "
-                                f"(target {_money(target)}): {product.title}"
+                                f"Price dropped to {_money(price, product.currency)} "
+                                f"(target {_money(target, product.currency)}): {product.title}"
                             ),
                             price=price,
                         )
@@ -63,7 +64,7 @@ def evaluate_watches(
                 Notification(
                     watch_id=watch.id,
                     type="restock",
-                    message=f"Back in stock at {_money(price)}: {product.title}",
+                    message=f"Back in stock at {_money(price, product.currency)}: {product.title}",
                     price=price,
                 )
             )

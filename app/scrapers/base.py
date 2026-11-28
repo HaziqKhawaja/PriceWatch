@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from app.services.fetcher import fetch
 
 CENT = Decimal("0.01")
+SUPPORTED_CURRENCIES = ("USD", "CAD")
 
 ParseCode = Literal[
     "parse_failed",
@@ -16,6 +17,7 @@ ParseCode = Literal[
     "ambiguous_price",
     "variant_required",
     "unsupported_currency",
+    "currency_changed",
 ]
 
 
@@ -41,7 +43,7 @@ class ScrapeResult:
     in_stock: bool | None  # None = the store publishes no stock data
     title: str
     external_id: str | None
-    currency: str = "USD"
+    currency: str | None = "USD"  # None = unspecified dollars (a "$" price, no currency code)
 
 
 def parse_price(raw: object) -> Decimal:
@@ -69,6 +71,17 @@ def host_matches(url: str, domain: str) -> bool:
     host = host.lower().rstrip(".").removeprefix("www.")
     domain = domain.lower()
     return host == domain or host.endswith("." + domain)
+
+
+def resolve_currency(currency: str | None, url: str) -> str:
+    """An explicit currency wins; unspecified dollars are CAD on a .ca host, else USD."""
+    if currency is not None:
+        return currency
+    try:
+        host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        host = ""
+    return "CAD" if host.endswith(".ca") else "USD"
 
 
 class BaseScraper(ABC):

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import PriceSnapshot, Product, Retailer, User, Watch
-from app.scrapers.base import ParseError, ScrapeResult, UnsupportedURLError
+from app.scrapers.base import ParseError, ScrapeResult, UnsupportedURLError, resolve_currency
 from app.scrapers.registry import detect, get_scraper_by_key
 from app.services import url_safety
 from app.services.scrape_runs import next_scrape_time
@@ -67,7 +67,10 @@ _PARSE_MESSAGES = {
         "This product has several variants with different prices. "
         "Pick one on the store page and paste that URL."
     ),
-    "unsupported_currency": "Only prices in USD are supported.",
+    "unsupported_currency": "Only prices in USD or CAD are supported.",
+    "currency_changed": (
+        "The store now lists this product in a different currency than the one it was added in."
+    ),
 }
 
 
@@ -218,6 +221,7 @@ def add_product_for_user(db: Session, user: User, url: str) -> tuple[Product, Wa
                 **({"retailer": retailer} if retailer.id is None else {"retailer_id": retailer.id}),
                 url=normalized,
                 title=result.title,
+                currency=resolve_currency(result.currency, normalized),
                 external_id=result.external_id,
                 current_price=result.price,
                 in_stock=result.in_stock,

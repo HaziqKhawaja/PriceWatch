@@ -28,6 +28,7 @@ function note(id: number, overrides: Partial<Notification> = {}): Notification {
     watch_id: 1,
     product_id: 7,
     product_title: "Widget",
+    currency: "USD",
     type: "price_drop",
     message: `Widget dropped to $${30 + id}.00`,
     price: `${30 + id}.00`,

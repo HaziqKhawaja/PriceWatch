@@ -20,6 +20,7 @@ def _check_url(value: str) -> str:
     return value
 
 
+Currency = Literal["USD", "CAD"]
 ScrapeStatus = Literal["ok", "blocked", "disallowed", "fetch_failed", "parse_failed"]
 
 
@@ -53,6 +54,7 @@ class ProductRead(BaseModel):
     url: str
     title: str
     external_id: str | None
+    currency: Currency
     current_price: Money | None
     in_stock: bool | None
     last_scraped_at: datetime | None

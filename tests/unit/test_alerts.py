@@ -174,3 +174,12 @@ def test_price_drop_unaffected_by_unknown_stock(db_session, product, make_watch)
     prev, cur = snap(db_session, product, 60, None), snap(db_session, product, 40, None)
     assert [n.type for n in run(db_session, product, prev, cur)] == ["price_drop"]
     assert w.price_alert_active is True
+
+
+def test_cad_messages_use_ca_prefix(db_session, product, make_watch):
+    product.currency = "CAD"
+    make_watch(target_price=Decimal("50"), notify_on_restock=True)
+    prev, cur = snap(db_session, product, 60, in_stock=False), snap(db_session, product, 49.99)
+    messages = {n.type: n.message for n in run(db_session, product, prev, cur)}
+    assert messages["price_drop"] == "Price dropped to CA$49.99 (target CA$50.00): Widget"
+    assert messages["restock"] == "Back in stock at CA$49.99: Widget"

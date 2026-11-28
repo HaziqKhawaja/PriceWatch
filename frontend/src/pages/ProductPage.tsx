@@ -9,13 +9,19 @@ import { ProductHeader } from "@/components/products/ProductHeader";
 import { RangeTabs } from "@/components/products/RangeTabs";
 import { RecentScrapes } from "@/components/products/RecentScrapes";
 import { StatsCards } from "@/components/products/StatsCards";
-import { WatchActions } from "@/components/products/WatchActions";
+import { WatchActions, WatchBadges } from "@/components/products/WatchActions";
 import { EditWatchSheet } from "@/components/watches/EditWatchSheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDocumentTitle } from "@/lib/useDocumentTitle";
-import { DEFAULT_RANGE, parseRange, rangeDays, type RangeKey } from "@/lib/ranges";
+import {
+  DEFAULT_RANGE,
+  parseRange,
+  rangeDays,
+  rangeHours,
+  type RangeKey,
+} from "@/lib/ranges";
 
 function ErrorCard({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
@@ -42,7 +48,7 @@ export function ProductPage() {
   const range = parseRange(params.get("range"));
 
   const product = useProduct(productId);
-  const trends = useTrends(productId, rangeDays(range));
+  const trends = useTrends(productId, rangeDays(range), rangeHours(range));
   const watches = useAllWatches();
   const watch = findWatchForProduct(watches.data, productId);
 
@@ -101,7 +107,11 @@ export function ProductPage() {
       ) : (
         <ProductHeader
           product={product.data}
+          targetPrice={watch?.target_price ?? null}
           isAllTimeLow={trends.data?.stats.is_all_time_low ?? null}
+          labels={
+            watch ? <WatchBadges watch={watch} currency={product.data.currency} /> : null
+          }
           actions={
             <>
               <WatchActions
@@ -134,12 +144,17 @@ export function ProductPage() {
             series={trends.data.series}
             targetPrice={targetPrice}
             rangeKey={range}
+            currency={trends.data.currency}
           />
         )}
-        <StatsCards stats={trends.data?.stats} loading={trends.isPending} />
+        <StatsCards
+          stats={trends.data?.stats}
+          loading={trends.isPending}
+          currency={trends.data?.currency}
+        />
       </section>
 
-      <RecentScrapes productId={productId} />
+      <RecentScrapes productId={productId} currency={product.data?.currency} />
 
       {product.data && watch !== undefined && (
         <EditWatchSheet
@@ -147,6 +162,7 @@ export function ProductPage() {
           onOpenChange={setSheetOpen}
           productTitle={product.data.title}
           productId={productId}
+          currency={product.data.currency}
           stockUnknown={
             product.data.in_stock === null && Boolean(product.data.last_scraped_at)
           }

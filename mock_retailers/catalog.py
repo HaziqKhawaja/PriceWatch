@@ -7,6 +7,13 @@ ITEM_IDS = (1001, 1002, 1003, 1004, 1005)
 SKU_PREFIX = {"shopalpha": "SA", "betamart": "BM", "gammagoods": "GG"}
 STORE_NAMES = {"shopalpha": "ShopAlpha", "betamart": "BetaMart", "gammagoods": "GammaGoods"}
 
+# Items priced in Canadian dollars (everything else is USD).
+CAD_ITEMS = frozenset({("shopalpha", 1005)})
+
+
+def currency_of(store_key: str, item_id: int) -> str:
+    return "CAD" if (store_key, item_id) in CAD_ITEMS else "USD"
+
 
 @dataclass(frozen=True)
 class Item:

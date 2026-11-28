@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
-from app.schemas.product import Money
+from app.schemas.product import Currency, Money
 
 
 class SnapshotRead(BaseModel):
@@ -33,7 +33,9 @@ class TrendStats(BaseModel):
 
 class TrendsResponse(BaseModel):
     product_id: int
+    currency: Currency
     days: int
+    hours: int | None = None
     include_outliers: bool
     series: list[TrendPoint]
     stats: TrendStats

@@ -3,7 +3,13 @@ from typing import Any
 
 from bs4 import BeautifulSoup
 
-from app.scrapers.base import BaseScraper, ParseError, ScrapeResult, parse_price
+from app.scrapers.base import (
+    SUPPORTED_CURRENCIES,
+    BaseScraper,
+    ParseError,
+    ScrapeResult,
+    parse_price,
+)
 from app.scrapers.structured_data import extract_product
 
 
@@ -49,8 +55,12 @@ class WalmartScraper(BaseScraper):
         if price <= 0:
             raise ParseError("Invalid price", code="no_price")
         currency = _dig(product, "priceInfo", "currentPrice", "currencyUnit")
-        if isinstance(currency, str) and currency.strip().upper() != "USD":
-            raise ParseError(f"Unsupported currency {currency}", code="unsupported_currency")
+        if isinstance(currency, str) and currency.strip():
+            currency = currency.strip().upper()
+            if currency not in SUPPORTED_CURRENCIES:
+                raise ParseError(f"Unsupported currency {currency}", code="unsupported_currency")
+        else:
+            currency = None
         title = product.get("name")
         if not isinstance(title, str) or not title.strip():
             raise ParseError("Missing title")
@@ -62,4 +72,5 @@ class WalmartScraper(BaseScraper):
             in_stock=in_stock,
             title=title.strip(),
             external_id=str(item_id) if item_id else None,
+            currency=currency,
         )

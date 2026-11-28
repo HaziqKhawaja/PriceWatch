@@ -6,7 +6,7 @@ from typing import Any
 
 from bs4 import BeautifulSoup, Tag
 
-from app.scrapers.base import ParseError, ScrapeResult, parse_price
+from app.scrapers.base import SUPPORTED_CURRENCIES, ParseError, ScrapeResult, parse_price
 
 IN_STOCK = frozenset({"InStock", "LimitedAvailability", "OnlineOnly"})
 ID_FIELDS = ("sku", "gtin13", "gtin12", "gtin8", "gtin", "productID")
@@ -148,7 +148,7 @@ def _result_from_product(product: dict) -> ScrapeResult:
     if currency is None:
         if "$" not in raw:
             raise ParseError("Price has no currency", code="unsupported_currency")
-    elif currency != "USD":
+    elif currency not in SUPPORTED_CURRENCIES:
         raise ParseError(f"Unsupported currency {currency}", code="unsupported_currency")
 
     title = product.get("name")
@@ -160,6 +160,7 @@ def _result_from_product(product: dict) -> ScrapeResult:
         in_stock=_availability(offers),
         title=title.strip(),
         external_id=external_id or None,
+        currency=currency,
     )
 
 

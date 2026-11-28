@@ -9,6 +9,7 @@ export function note(id: number, over: Partial<Notification> = {}): Notification
     product_title: `Product ${id}`,
     type: "price_drop",
     message: `Dropped to $29.99 on item ${id}`,
+    currency: "USD",
     price: "29.99",
     created_at: "2026-11-27T08:00:00Z",
     delivered: false,

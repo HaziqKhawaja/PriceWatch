@@ -10,6 +10,7 @@ describe("RangeTabs", () => {
       screen.getByRole("tablist", { name: "Price history range" }),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+      "24H",
       "7D",
       "30D",
       "90D",

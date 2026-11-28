@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from app.schemas.product import Money
+from app.schemas.product import Currency, Money
 
 
 class NotificationRead(BaseModel):
@@ -13,6 +13,7 @@ class NotificationRead(BaseModel):
     type: str
     message: str
     price: Money | None
+    currency: Currency
     created_at: datetime
     delivered: bool
     delivery_error: str | None

@@ -30,6 +30,7 @@ class Product(Base):
             "scrape_status IN ('ok', 'blocked', 'disallowed', 'fetch_failed', 'parse_failed')",
             name="scrape_status",
         ),
+        CheckConstraint("currency IN ('USD', 'CAD')", name="currency"),
     )
 
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
@@ -41,6 +42,7 @@ class Product(Base):
     in_stock: Mapped[bool | None] = mapped_column(Boolean)
     last_scraped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    currency: Mapped[str] = mapped_column(Text, default="USD", server_default="USD")
     scrape_status: Mapped[str] = mapped_column(Text, default="ok", server_default="ok")
     scrape_error_code: Mapped[str | None] = mapped_column(Text)
     scrape_error: Mapped[str | None] = mapped_column(Text)

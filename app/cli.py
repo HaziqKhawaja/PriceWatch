@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.db import SessionLocal
-from app.scrapers.base import BaseScraper, ScrapeResult
+from app.scrapers.base import BaseScraper, ScrapeResult, resolve_currency
 from app.scrapers.registry import detect, get_scraper_by_key, get_scraper_for_url
 from app.services import url_safety
 from app.services.products import (
@@ -44,9 +44,9 @@ def _known_retailer(domain: str):
         return None
 
 
-def _print_result(result: ScrapeResult) -> None:
+def _print_result(result: ScrapeResult, url: str) -> None:
     stock = "unknown" if result.in_stock is None else ("yes" if result.in_stock else "no")
-    print(f"price: {result.price} {result.currency}")
+    print(f"price: {result.price} {resolve_currency(result.currency, url)}")
     print(f"in_stock: {stock}")
     print(f"title: {result.title}")
     print(f"external_id: {result.external_id or '-'}")
@@ -91,7 +91,7 @@ def check_url(url: str) -> int:
         err = map_scrape_error(exc)  # re-raises anything that isn't a scrape rejection
         return _fail(err.code, err.message)
     print(f"strategy: {key}")
-    _print_result(result)
+    _print_result(result, url)
     return 0
 
 

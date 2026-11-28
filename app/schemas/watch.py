@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from app.schemas.product import Money, RetailerRead, ScrapeStatus, _check_url
+from app.schemas.product import Currency, Money, RetailerRead, ScrapeStatus, _check_url
 from app.services import url_safety
 
 
@@ -23,6 +23,7 @@ class WatchProduct(BaseModel):
     id: int
     title: str
     url: str
+    currency: Currency
     current_price: Money | None
     in_stock: bool | None
     scrape_status: ScrapeStatus

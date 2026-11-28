@@ -12,6 +12,7 @@ const product: Product = {
   url: "https://shopalpha.mock/items/3",
   title: "Widget Pro",
   external_id: "3",
+  currency: "USD",
   current_price: "39.99",
   in_stock: true,
   scrape_status: "ok",
@@ -39,16 +40,32 @@ describe("ProductHeader", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "Widget Pro" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("ShopAlpha · shopalpha.mock")).toBeInTheDocument();
-    expect(screen.getByText("$39.99")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "ShopAlpha" })).toBeInTheDocument();
+    expect(screen.queryByText(/shopalpha\.mock/)).not.toBeInTheDocument();
+    expect(screen.getByText("$39.99 USD")).toHaveAttribute("data-tone", "none");
     expect(screen.getByText("In stock")).toBeInTheDocument();
     expect(screen.getByText("Last checked 2h ago")).toBeInTheDocument();
     expect(screen.queryByText("All-time low")).not.toBeInTheDocument();
   });
 
+  it("renders CAD prices with a CAD suffix", () => {
+    renderHeader({ ...product, currency: "CAD" });
+    expect(screen.getByText("$39.99 CAD")).toBeInTheDocument();
+  });
+
+  it("colors the price against the target", () => {
+    const { unmount } = renderHeader(product, { targetPrice: "39.99" });
+    expect(screen.getByTestId("current-price")).toHaveAttribute("data-tone", "below");
+    expect(screen.getByTestId("current-price")).toHaveClass("text-price-down");
+    unmount();
+    renderHeader(product, { targetPrice: "30.00" });
+    expect(screen.getByTestId("current-price")).toHaveAttribute("data-tone", "above");
+    expect(screen.getByTestId("current-price")).toHaveClass("text-price-up");
+  });
+
   it("opens the retailer link safely in a new tab", () => {
     renderHeader(product);
-    const link = screen.getByRole("link", { name: "Open on ShopAlpha" });
+    const link = screen.getByRole("link", { name: "ShopAlpha" });
     expect(link).toHaveAttribute("href", product.url);
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
@@ -94,6 +111,18 @@ describe("ProductHeader", () => {
     // first tabbable is the external link; tab again to the last-checked text
     await userEvent.tab();
     expect(await screen.findByRole("tooltip")).toHaveTextContent(/\d{4}/);
+  });
+
+  it("puts custom labels leftmost, before status and all-time low", () => {
+    renderHeader(
+      { ...product, scrape_status: "blocked" },
+      { labels: <span>Paused</span>, isAllTimeLow: true, actions: <button>Act</button> },
+    );
+    const paused = screen.getByText("Paused");
+    const row = paused.parentElement!;
+    expect(row.firstElementChild).toBe(paused);
+    expect(row).toHaveTextContent(/^Paused.*Blocked by site.*All-time low$/);
+    expect(row).not.toContainElement(screen.getByRole("button", { name: "Act" }));
   });
 
   it("shows the all-time low badge and actions", () => {

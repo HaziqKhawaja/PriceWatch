@@ -115,6 +115,44 @@ def test_all_succeed(db_session, seed_retailers, factory, evaluate_calls):
     assert len(evaluate_calls) == 2
 
 
+@pytest.mark.parametrize(
+    ("stored", "scraped", "ok", "final"),
+    [
+        ("USD", None, True, "USD"),
+        ("CAD", None, True, "CAD"),
+        ("CAD", "CAD", True, "CAD"),
+        ("USD", "CAD", False, "USD"),
+        ("CAD", "USD", False, "CAD"),
+    ],
+)
+def test_rescrape_currency_rules(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch, stored, scraped, ok, final
+):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    p.currency = stored
+    db_session.commit()
+    monkeypatch.setattr(
+        scrape_runs,
+        "scrape",
+        lambda *a, **k: ScrapeResult(Decimal("9.00"), True, "T", None, scraped),
+    )
+    run = new_run(db_session)
+
+    execute_scrape_run(run.id, factory)
+
+    db_session.refresh(p)
+    snapshots = db_session.scalars(
+        select(PriceSnapshot).where(PriceSnapshot.product_id == p.id)
+    ).all()
+    assert p.currency == final
+    if ok:
+        assert p.scrape_status == "ok" and len(snapshots) == 1
+        assert p.current_price == Decimal("9.00")
+    else:
+        assert (p.scrape_status, p.scrape_error_code) == ("parse_failed", "currency_changed")
+        assert snapshots == [] and p.current_price == Decimal("1.00")
+
+
 @responses.activate
 def test_failures_isolated(db_session, seed_retailers, factory, evaluate_calls):
     make_product(db_session, "shopalpha.mock", SA)

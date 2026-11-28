@@ -1,9 +1,25 @@
-import { formatDateTime, formatMoney, formatPercent, formatRelativeTime } from "./format";
+import {
+  currencyPrefix,
+  formatDateTime,
+  formatMoney,
+  formatPercent,
+  formatRelativeTime,
+} from "./format";
 
 describe("formatMoney", () => {
   it("formats strings and numbers", () => {
     expect(formatMoney("39.99")).toBe("$39.99");
     expect(formatMoney(1234.5)).toBe("$1,234.50");
+  });
+  it("formats CAD with a CA$ prefix and defaults to USD", () => {
+    expect(formatMoney("1234.5", "CAD")).toBe("CA$1,234.50");
+    expect(formatMoney(39.99, "USD")).toBe("$39.99");
+    expect(formatMoney(null, "CAD")).toBe("—");
+  });
+  it("exposes the currency prefix", () => {
+    expect(currencyPrefix("USD")).toBe("$");
+    expect(currencyPrefix("CAD")).toBe("CA$");
+    expect(currencyPrefix()).toBe("$");
   });
   it("returns an em dash for null, undefined, empty and invalid", () => {
     for (const v of [null, undefined, "", "abc", NaN]) expect(formatMoney(v)).toBe("—");

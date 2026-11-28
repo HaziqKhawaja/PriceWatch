@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 
 import pytest
@@ -81,7 +82,7 @@ def test_walmart_jsonld_errors_are_not_masked_by_fallback():
         (next_data('{"name": "N", "priceInfo": {"currentPrice": {"price": 0}}}'), "no_price"),
         (
             next_data(
-                '{"name": "N", "priceInfo": {"currentPrice": {"price": 5, "currencyUnit": "CAD"}}}'
+                '{"name": "N", "priceInfo": {"currentPrice": {"price": 5, "currencyUnit": "EUR"}}}'
             ),
             "unsupported_currency",
         ),
@@ -92,9 +93,15 @@ def test_walmart_errors(html, code):
     assert walmart_code(html) == code
 
 
-def test_walmart_usd_currency_unit_accepted():
-    product = '{"name": "N", "priceInfo": {"currentPrice": {"price": 5, "currencyUnit": "USD"}}}'
-    assert WalmartScraper().parse(next_data(product)).price == Decimal("5.00")
+@pytest.mark.parametrize(
+    ("unit", "expected"), [("USD", "USD"), ("CAD", "CAD"), (" cad ", "CAD"), (None, None)]
+)
+def test_walmart_currency_unit_accepted(unit, expected):
+    current = {"price": 5} if unit is None else {"price": 5, "currencyUnit": unit}
+    product = json.dumps({"name": "N", "priceInfo": {"currentPrice": current}})
+    result = WalmartScraper().parse(next_data(product))
+    assert result.price == Decimal("5.00")
+    assert result.currency == expected
 
 
 def test_target_structured_data_only():

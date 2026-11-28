@@ -80,6 +80,7 @@ def test_create(client, auth_headers, product):
         "id": product.id,
         "title": "Widget",
         "url": "http://r.mock/1",
+        "currency": "USD",
         "current_price": "10.00",
         "in_stock": True,
         "scrape_status": "ok",

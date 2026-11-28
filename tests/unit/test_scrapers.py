@@ -227,3 +227,20 @@ def test_base_parse_not_implemented():
 
     with pytest.raises(NotImplementedError):
         AmazonScraper().parse("<html></html>")
+
+
+@pytest.mark.parametrize(
+    ("currency", "url", "expected"),
+    [
+        ("CAD", "https://shop.example.com/p", "CAD"),
+        ("USD", "https://shop.example.ca/p", "USD"),
+        (None, "https://shop.example.ca/p", "CAD"),
+        (None, "https://www.shop.CA./p", "CAD"),
+        (None, "https://shop.example.com/p", "USD"),
+        (None, "https://canada.com/p", "USD"),
+    ],
+)
+def test_resolve_currency(currency, url, expected):
+    from app.scrapers.base import resolve_currency
+
+    assert resolve_currency(currency, url) == expected

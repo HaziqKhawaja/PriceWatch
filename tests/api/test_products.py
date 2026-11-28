@@ -55,6 +55,7 @@ def test_create_product(client, auth_headers, seed_retailers, mock_http, db_sess
     assert body["title"] == "Acme Noise-Cancelling Headphones"
     assert body["external_id"] == "SA-1001"
     assert body["current_price"] == "129.99"
+    assert body["currency"] == "USD"
     assert body["in_stock"] is True
     assert body["last_scraped_at"] is not None
     assert body["retailer"]["domain"] == "shopalpha.mock"
@@ -410,3 +411,38 @@ def test_detail_404(client, auth_headers):
 
 def test_unused_user_import():
     assert User
+
+
+def test_cad_product_keeps_currency(client, auth_headers, mock_http):
+    mock_http.get("https://shop.example.com/robots.txt", status=404)
+    mock_http.get(
+        GENERIC_URL,
+        content_type="text/html",
+        body=product_page().replace("USD", "CAD"),
+    )
+    resp = add(client, auth_headers, GENERIC_URL)
+    assert resp.status_code == 201
+    assert resp.json()["currency"] == "CAD"
+    watches = client.get("/api/v1/watches", headers=auth_headers).json()
+    assert watches["items"][0]["product"]["currency"] == "CAD"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [("https://shop.example.ca/p/widget", "CAD"), ("https://shop.example.com/p/widget", "USD")],
+)
+def test_unspecified_dollars_resolved_by_domain(client, auth_headers, mock_http, url, expected):
+    host = url.split("/")[2]
+    mock_http.get(f"https://{host}/robots.txt", status=404)
+    body = product_page(price="$19.99").replace('"priceCurrency": "USD", ', "")
+    mock_http.get(url, content_type="text/html", body=body)
+    resp = add(client, auth_headers, url)
+    assert resp.status_code == 201
+    assert resp.json()["currency"] == expected
+
+
+def test_unsupported_currency_message(client, auth_headers, mock_http):
+    mock_http.get("https://shop.example.com/robots.txt", status=404)
+    mock_http.get(GENERIC_URL, content_type="text/html", body=product_page().replace("USD", "EUR"))
+    resp = add(client, auth_headers, GENERIC_URL)
+    assert detail(resp)["message"] == "Only prices in USD or CAD are supported."

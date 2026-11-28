@@ -82,6 +82,13 @@ def _scrape_product(db: Session, product_id: int) -> None:
         rate_limit_seconds=retailer.rate_limit_seconds,
     )
 
+    # None = unspecified dollars: keep the stored currency. An explicit change is rejected.
+    if result.currency is not None and result.currency != product.currency:
+        raise ParseError(
+            f"Currency changed from {product.currency} to {result.currency}",
+            code="currency_changed",
+        )
+
     previous = db.scalar(
         select(PriceSnapshot)
         .where(PriceSnapshot.product_id == product.id)

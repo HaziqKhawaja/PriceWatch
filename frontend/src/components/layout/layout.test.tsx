@@ -118,11 +118,12 @@ describe("AppShell", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("opens the add product dialog from the top bar", async () => {
+  it("has no add product button in the top bar", async () => {
     mockMe();
     renderWithProviders(shellRoutes());
-    await userEvent.click(screen.getByRole("button", { name: "Add product" }));
-    expect(openAddProduct).toHaveBeenCalledTimes(1);
+    await screen.findByRole("navigation", { name: "Main" });
+    expect(screen.queryByRole("button", { name: "Add product" })).not.toBeInTheDocument();
+    expect(openAddProduct).not.toHaveBeenCalled();
   });
 
   it("closes the sheet with the close button", async () => {

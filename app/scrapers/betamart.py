@@ -1,6 +1,12 @@
 from bs4 import BeautifulSoup
 
-from app.scrapers.base import BaseScraper, ParseError, ScrapeResult, parse_price
+from app.scrapers.base import (
+    SUPPORTED_CURRENCIES,
+    BaseScraper,
+    ParseError,
+    ScrapeResult,
+    parse_price,
+)
 
 
 class BetaMartScraper(BaseScraper):
@@ -20,11 +26,14 @@ class BetaMartScraper(BaseScraper):
         title = heading.get_text(strip=True) if heading else ""
         if not title:
             raise ParseError("Missing title")
+        currency = str(node.get("data-currency") or "USD").strip().upper()
+        if currency not in SUPPORTED_CURRENCIES:
+            raise ParseError(f"Unsupported currency {currency}", code="unsupported_currency")
         sku = node.get("data-sku")
         return ScrapeResult(
             price=price,
             in_stock=stock == "in_stock",
             title=title,
             external_id=str(sku) if sku else None,
-            currency=str(node.get("data-currency") or "USD"),
+            currency=currency,
         )

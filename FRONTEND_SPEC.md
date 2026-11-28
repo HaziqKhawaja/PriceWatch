@@ -39,7 +39,7 @@ This document is the v1 spec for the PriceWatch web UI: a single-page app on top
 - No real-time push (SSE/WebSocket); polling only.
 - No product images (the API has no image field).
 - No end-to-end browser tests (Playwright). Component tests with a mocked API only.
-- No i18n; English and USD only, as in the API.
+- No i18n; English only. Prices are USD or CAD, as in the API: every product has one fixed `currency` (`"USD" | "CAD"`), with no conversion between them.
 - No refresh tokens. When the session expires, the user logs in again.
 
 ## 2. Tech Stack
@@ -271,7 +271,7 @@ Response `200`: `Page[WatchSummaryRead]`, ordered by `Watch.id` like `GET /watch
 
 ### 5.3 Money and numbers
 
-- The API sends `Money` as a 2-decimal **string** (e.g. `"39.99"`). The UI displays it with `Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })` and only converts to a number for charts.
+- The API sends `Money` as a 2-decimal **string** (e.g. `"39.99"`). The UI displays it with `Intl.NumberFormat("en-US", { style: "currency", currency })` using the product's `currency` (`formatMoney(value, currency)`; USD renders `$1,234.50`, CAD renders `CA$1,234.50`) and only converts to a number for charts. Headline current prices instead use `formatPriceWithCode` (`$1,234.50 CAD`; see 8.6).
 - Target-price input is validated client-side to match the backend: `> 0`, at most 2 decimal places, at most 10 digits. It's sent as a string so no float rounding is introduced.
 - Trend values (`price`, `pct_change`, etc.) are already floats. Percentages display with one decimal and an explicit sign (`−11.1%`, `+3.0%`).
 
@@ -331,7 +331,7 @@ FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"l
 
 ```
 ┌──────────────┬────────────────────────────────────────────────────┐
-│  ◆ PriceWatch│  [ + Add product ]                 🔔 3   ◐   ⌄me  │  ← top bar
+│  ◆ PriceWatch│                                    🔔 3   ◐   ⌄me  │  ← top bar
 │              ├────────────────────────────────────────────────────┤
 │  ▸ Watchlist │                                                    │
 │  ▸ Alerts  3 │                 page content                       │
@@ -345,10 +345,10 @@ FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"l
 
 - **Sidebar:** fixed at ≥ `md` (768px), 240px wide. Below `md` it becomes a slide-out sheet opened from a hamburger in the top bar.
 - **Top bar contents:**
-  - The **Add product** button, which opens AddProductDialog from any page.
   - The **notification bell**, with an unread badge (hidden at 0, "99+" above 99).
   - The **theme toggle** (light / dark / system).
   - The **user menu** (email, log out).
+- There is no Add product button in the top bar; products are added from the watchlist page (header row and empty state).
 - **Log out** calls `POST /auth/logout`, clears the query cache, and navigates to `/login`.
 
 ## 7. Screens
@@ -375,24 +375,25 @@ FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"l
 **Layout**
 
 1. **Alert strip** (only when there are unread notifications): up to 3 compact unread items, each with an icon (price_drop ↓ / restock ✓), the message and a relative time, plus a "View all" link to `/notifications`. Clicking an item marks it read and goes to that product.
-2. **Header row:** "Watchlist" title, the watch count, and the Add product button (repeated here for discoverability).
+2. **Header row:** "Watchlist" title, the watch count, and the Add product button.
 3. **Watch table** at ≥ `md`:
 
 | Column | Content |
 |---|---|
-| Product | Title (links to `/products/:id`), with the retailer name muted underneath |
-| Price | `current_price` (tabular numerals); "—" if never scraped |
+| Product | Title (links to `/products/:id`), with the retailer name muted underneath; the retailer name links to the product's page on the store (new tab, `rel="noopener noreferrer"`) |
+| Price | `current_price` as a headline price (see 8.6: `$39.99 CAD`), colored against the target; "—" if never scraped |
 | Target | `target_price` or "—" |
 | 30d | Sparkline (120×32), plus `pct_change` with ▲/▼ and color |
 | Stock | Badge: In stock / Out of stock / Unknown |
-| Status | Badges: **At target** (when `price_alert_active`), **Paused** (when `!active`), **Restock alerts** (when `notify_on_restock`) |
 | ⋯ | Row menu: Edit watch, Pause/Resume, Delete |
 
-   Below `md`, each watch is a card with the title, price, target, a full-width sparkline, and badges. The row menu becomes a card menu.
+   There is no Status column. A paused watch's row is dimmed (cells at 50% opacity, the ⋯ menu stays full strength).
+
+   Below `md`, each watch is a card with the title, the linked retailer name, price, target, a full-width sparkline, and badges (stock, scrape status, **At target**, **Paused**, **Restock alerts**). The row menu becomes a card menu. A paused card is dimmed to 60% opacity.
 
 4. **Pagination** below the table when `total > limit`.
 
-**Sorting:** client-side sorting within the current page by Product, Price, 30d change, or Status. The default is At-target first, then active, then paused. Server-side sorting is future work.
+**Sorting:** client-side sorting within the current page by Product, Price, or 30d change (column headers). The default order is At-target first, then active, then paused. Server-side sorting is future work.
 
 **Empty state:** illustration-free card: "You're not watching anything yet. Paste a product URL to start tracking its price." Includes a prominent Add product button.
 
@@ -420,18 +421,17 @@ FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"l
 **Layout**
 
 1. **Header:**
-   - The title, with retailer name and domain underneath, and an external link icon that opens the retailer URL (`rel="noopener noreferrer"`).
-   - Current price in large tabular numerals, a stock badge, and "Last checked 2h ago" (absolute time in a tooltip).
-   - An **all-time low** badge when `stats.is_all_time_low`.
-   - Actions:
-     - **Edit watch**, which opens EditWatchSheet. If there's no watch, a **Watch this product** button calls `POST /watches {product_id}` instead.
-     - **Download CSV**, a dropdown with "Raw snapshots" and "Daily normalized". Both use the selected range (`days`; omitted for All).
-2. **Range tabs:** 7D · 30D · 90D · All. This sets `days` to 7, 30, 90 or 3650 (the API maximum). The default is 90D. The selection lives in the URL (`?range=30d`) so links are shareable and the back button works.
+   - The title, with the retailer name underneath as a link to the product's page on the store (new tab, `rel="noopener noreferrer"`). The domain is not shown.
+   - **Price row**, which only ever holds three things: the current price as a headline price (large tabular numerals, `$39.99 CAD`, colored against the target; see 8.6), the stock badge, and "Last checked 2h ago" (absolute time in a tooltip).
+   - **Labels and actions row**, below it:
+     - Left, in this order: **Watching** / **Paused** (always leftmost), **Target $X**, **Restock alerts** (each only when it applies; none when there's no watch), then the scrape-status badge (when the last scrape failed) and **All-time low** (when `stats.is_all_time_low`).
+     - Right-aligned actions: **Edit watch**, which opens EditWatchSheet (if there's no watch, a **Watch this product** button calls `POST /watches {product_id}` instead), and **Download CSV**, a dropdown with "Raw snapshots" and "Daily normalized". Both use the selected range (`days`; omitted for All; `days=1` for 24H, so raw is the last 24 hours and normalized is today's single row).
+2. **Range tabs:** 24H · 7D · 30D · 90D · All. 7D–All set `days` to 7, 30, 90 or 3650 (the API maximum). 24H requests `hours=24`, which returns raw snapshots instead of daily points (SPEC.md section 6, hourly mode). The default is 90D. The selection lives in the URL (`?range=30d`, `?range=24h`) so links are shareable and the back button works.
 3. **Price chart** (Recharts `LineChart`, responsive, 320px tall, 240px on mobile):
-   - Plots the `series[].price` daily normalized line from `/trends`.
-   - X-axis shows dates, formatted by range: `MMM d` for 7D–90D, `MMM yyyy` for All. Y-axis shows USD, with the domain padded 5% around min/max (including the target line).
-   - **Target line:** a dashed `ReferenceLine` at `target_price`, labeled "Target $35.00", in the accent color. Shown only when the user has a watch with a target.
-   - **Tooltip:** date, price, and "Out of stock" when that day's `in_stock` is false.
+   - Plots the `series[].price` line from `/trends`: daily normalized points, or individual snapshots for 24H. Points are evenly spaced (category axis), not spaced by time.
+   - X-axis shows dates, formatted by range: `h a` local time for 24H, `MMM d` for 7D–90D, `MMM yyyy` for All. Y-axis shows prices in the product's currency, with the domain padded 5% around min/max (including the target line).
+   - **Target line:** a dashed `ReferenceLine` at `target_price`, labeled "Target $35.00" (or "Target CA$35.00" for CAD products), in the accent color. Shown only when the user has a watch with a target.
+   - **Tooltip:** date (`MMM d, yyyy`; `MMM d, h:mm a` local time for 24H points), price, and "Out of stock" when that point's `in_stock` is false.
    - If the series has fewer than 2 points, show "Not enough history yet — check back after the next scrape" instead of the chart.
 4. **Stats cards** (a row of 4; 2×2 on mobile), from `stats`:
    - **Low / High:** `min` / `max` over the range.
@@ -526,10 +526,11 @@ Direction is never shown by color alone. Price changes always have a ▲/▼ gly
 
 | Value | Format |
 |---|---|
-| Money | `$1,234.56`; "—" when null |
+| Money | `$1,234.56` (USD) or `CA$1,234.56` (CAD); "—" when null. Used for low/high, average, target, chart axis and tooltip, recent scrapes and notifications |
+| Headline price | Current price on the product header, watchlist row and card: `$` amount plus currency code suffix, `$1,234.56 USD` / `$1,234.56 CAD` (`formatPriceWithCode`). Colored `--price-down` when at or below the watch's target, `--price-up` when above, `--foreground` when no target |
 | Percent | `+3.0%` / `−11.1%` (true minus sign); "—" when null |
 | Relative time | "2h ago", "3d ago" (date-fns `formatDistanceToNowStrict`), with the absolute local time in a tooltip |
-| Dates on axes | `MMM d` / `MMM yyyy` |
+| Dates on axes | `h a` (24H) / `MMM d` / `MMM yyyy` |
 
 ## 9. Error, Loading & Empty States
 
@@ -543,7 +544,7 @@ Direction is never shown by color alone. Price changes always have a ▲/▼ gly
 
 - WCAG 2.1 AA color contrast in both themes.
 - Everything works by keyboard. Radix primitives handle focus trapping in dialogs and sheets. Visible focus rings come from shadcn's defaults.
-- Every icon-only button (bell, theme toggle, row menu, external link) has an `aria-label`.
+- Every icon-only button (bell, theme toggle, row menu) has an `aria-label`.
 - **Charts:**
   - The price chart has a visually hidden summary ("Price over the last 90 days: low $34.99, high $44.99, currently $39.99").
   - The raw data is reachable through the Recent scrapes table and the CSV download.
@@ -571,7 +572,7 @@ Direction is never shown by color alone. Price changes always have a ▲/▼ gly
 | `api/client` middleware | CSRF header added only on unsafe methods; 401 clears cache and redirects; login 401 does not redirect |
 | Auth pages | Login success redirects to `next`; bad credentials message; register 409; client-side validation |
 | RequireAuth | Loading state; redirect when `me` returns 401 |
-| Watchlist | Rows render from summary; badges (at target, paused); empty state; optimistic pause with rollback on error; mobile card layout at narrow width |
+| Watchlist | Rows render from summary; no Status column, paused rows dimmed; headline price suffix and target coloring; empty state; optimistic pause with rollback on error; mobile card layout at narrow width |
 | AddProductDialog | 201 navigates; 200 toast; 400/422/502 inline errors; dialog locked while pending |
 | ProductPage | Range tabs change the `days` param and URL; target line shown only with a target; < 2 points message; 404 state; CSV link hrefs |
 | EditWatchSheet | Sends only changed fields; clearing sends `null`; webhook 422 shown on field; delete confirm flow; create mode with 409 fallback |

@@ -140,6 +140,61 @@ def build_trends(
     return TrendsResult(series=series[SERIES_COLUMNS].reset_index(drop=True), stats=stats)
 
 
+def build_hourly_trends(
+    history: pd.DataFrame,
+    hours: int,
+    include_outliers: bool = False,
+    now: datetime | None = None,
+) -> TrendsResult:
+    """Raw snapshots from the last `hours` hours instead of daily buckets.
+
+    Each point's `date` is the snapshot's ISO timestamp. If an earlier snapshot exists,
+    a carry-in point at the window start holds the last known price so the line spans
+    the whole window. Moving averages are the daily values for the point's day.
+    """
+    cleaned = history if include_outliers else filter_outliers(history)
+    daily = add_moving_averages(resample_daily(cleaned))
+
+    now = now or datetime.now(UTC)
+    now_utc = pd.Timestamp(now)
+    now_utc = now_utc.tz_localize("UTC") if now_utc.tzinfo is None else now_utc.tz_convert("UTC")
+    cutoff = now_utc - pd.Timedelta(hours=hours)
+
+    # One point per second: snapshots that share a second would render as duplicate x values.
+    raw = cleaned[["scraped_at", "price", "in_stock"]].assign(
+        scraped_at=cleaned["scraped_at"].dt.floor("s")
+    )
+    raw = raw.drop_duplicates("scraped_at", keep="last")
+    window = raw[(raw["scraped_at"] >= cutoff) & (raw["scraped_at"] <= now_utc)]
+    before = raw[raw["scraped_at"] < cutoff]
+    if not before.empty:
+        carry = before.iloc[[-1]].copy()
+        carry["scraped_at"] = cutoff
+        window = pd.concat([carry, window], ignore_index=True)
+    window = window.reset_index(drop=True)
+
+    day_index = window["scraped_at"].dt.floor("D")
+    ma = daily.reindex(day_index)
+    window = window.assign(
+        ma_7=ma["ma_7"].to_numpy(dtype="float64"),
+        ma_30=ma["ma_30"].to_numpy(dtype="float64"),
+    )
+
+    all_time_min = None if cleaned.empty else float(cleaned["price"].min())
+    stats = compute_stats(window, all_time_min)
+
+    series = pd.DataFrame(
+        {
+            "date": window["scraped_at"].map(lambda t: t.isoformat(timespec="seconds")),
+            "price": window["price"].round(2),
+            "ma_7": window["ma_7"].round(2),
+            "ma_30": window["ma_30"].round(2),
+            "in_stock": window["in_stock"].astype(object).where(window["in_stock"].notna(), None),
+        }
+    )
+    return TrendsResult(series=series[SERIES_COLUMNS].reset_index(drop=True), stats=stats)
+
+
 def build_sparkline(history: pd.DataFrame, days: int, now: datetime | None = None) -> dict:
     """Compact trend for list views; the points equal `build_trends(...).series` prices."""
     result = build_trends(history, days, now=now)

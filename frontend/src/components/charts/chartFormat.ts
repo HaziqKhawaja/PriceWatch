@@ -1,5 +1,5 @@
 import { format } from "date-fns";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, type Currency } from "@/lib/format";
 import type { RangeKey } from "@/lib/ranges";
 
 /** Parse "yyyy-MM-dd" (optionally with a time part) as a local calendar date, never shifted by timezone. */
@@ -8,22 +8,29 @@ export function parseLocalDate(iso: string): Date {
   return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1);
 }
 
-/** X axis tick: "Nov 27" for bounded ranges, "Nov 2026" for all history. */
+/** Whether a point's date carries a time (hourly ranges send full ISO timestamps). */
+function hasTime(iso: string): boolean {
+  return iso.length > 10 && iso.includes("T");
+}
+
+/** X axis tick: "3 PM" for 24h, "Nov 27" for bounded ranges, "Nov 2026" for all history. */
 export function formatXTick(iso: string, rangeKey: RangeKey): string {
+  if (rangeKey === "24h" && hasTime(iso)) return format(new Date(iso), "h a");
   return format(parseLocalDate(iso), rangeKey === "all" ? "MMM yyyy" : "MMM d");
 }
 
-/** Tooltip date: "Nov 27, 2026". */
+/** Tooltip date: "Nov 27, 2026", or "Nov 27, 3:05 PM" for timestamped points (local time). */
 export function formatTooltipDate(iso: string): string {
+  if (hasTime(iso)) return format(new Date(iso), "MMM d, h:mm a");
   return format(parseLocalDate(iso), "MMM d, yyyy");
 }
 
-/** Y axis tick: whole dollars from $1,000 up, cents below. */
-export function formatYTick(value: number): string {
+/** Y axis tick: whole dollars from 1,000 up, cents below. */
+export function formatYTick(value: number, currency: Currency = "USD"): string {
   if (Math.abs(value) >= 1000 || Number.isInteger(value)) {
-    return formatMoney(Math.round(value)).replace(/\.00$/, "");
+    return formatMoney(Math.round(value), currency).replace(/\.00$/, "");
   }
-  return formatMoney(value);
+  return formatMoney(value, currency);
 }
 
 /**
@@ -85,12 +92,18 @@ export function computeYTicks([lo, hi]: [number, number]): number[] {
 }
 
 /** Screen-reader summary of the series. */
-export function summarizeSeries(prices: number[], rangeKey: RangeKey): string {
+export function summarizeSeries(
+  prices: number[],
+  rangeKey: RangeKey,
+  currency: Currency = "USD",
+): string {
   const period =
     rangeKey === "all"
       ? "over all recorded history"
-      : `over the last ${rangeKey.replace("d", "")} days`;
+      : rangeKey === "24h"
+        ? "over the last 24 hours"
+        : `over the last ${rangeKey.replace("d", "")} days`;
   if (prices.length === 0) return `No price history ${period}.`;
   const last = prices[prices.length - 1]!;
-  return `Price ${period}: low ${formatMoney(Math.min(...prices))}, high ${formatMoney(Math.max(...prices))}, currently ${formatMoney(last)}.`;
+  return `Price ${period}: low ${formatMoney(Math.min(...prices), currency)}, high ${formatMoney(Math.max(...prices), currency)}, currently ${formatMoney(last, currency)}.`;
 }

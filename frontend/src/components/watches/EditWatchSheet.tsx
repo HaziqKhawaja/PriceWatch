@@ -33,6 +33,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
+import { currencyPrefix, type Currency } from "@/lib/format";
 import {
   buildCreateBody,
   buildPatch,
@@ -49,6 +50,8 @@ export type EditWatchSheetProps = {
   /** edit mode when a watch is given; create mode (POST) when null */
   watch: Watch | null;
   productId: number;
+  /** currency of the product; sets the target price input prefix */
+  currency?: Currency;
   /** true when the product was scraped but the store publishes no stock data: restock alerts are unavailable */
   stockUnknown?: boolean;
   /** called after a successful delete (product page navigates to "/") */
@@ -61,6 +64,7 @@ export function EditWatchSheet({
   productTitle,
   watch,
   productId,
+  currency = "USD",
   stockUnknown = false,
   onDeleted,
 }: EditWatchSheetProps) {
@@ -189,14 +193,14 @@ export function EditWatchSheet({
                   className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
                   aria-hidden="true"
                 >
-                  $
+                  {currencyPrefix(currency)}
                 </span>
                 <Input
                   id="watch-target-price"
                   inputMode="decimal"
                   autoComplete="off"
                   placeholder="34.99"
-                  className="pl-7"
+                  className={currency === "CAD" ? "pl-11" : "pl-7"}
                   aria-invalid={priceError ? true : undefined}
                   aria-describedby={
                     priceError

@@ -36,6 +36,7 @@ function watch(
       id: id + 100,
       title,
       url: "u",
+      currency: "USD",
       current_price: "39.99",
       in_stock: true,
       ...OK_SCRAPE,
@@ -71,6 +72,7 @@ const lamp = watch(2, "Bright Lamp", {
     id: 102,
     title: "Bright Lamp",
     url: "u",
+    currency: "USD",
     current_price: null,
     in_stock: null,
     ...OK_SCRAPE,
@@ -82,6 +84,7 @@ const chair = watch(3, "Cozy Chair", {
     id: 103,
     title: "Cozy Chair",
     url: "u",
+    currency: "USD",
     current_price: "100.00",
     in_stock: false,
     ...OK_SCRAPE,
@@ -134,6 +137,7 @@ describe("WatchlistPage scrape state", () => {
         id: 104,
         title: "Flaky Fan",
         url: "u",
+        currency: "USD",
         current_price: "20.00",
         in_stock: null,
         scrape_status: "blocked",
@@ -159,13 +163,14 @@ describe("WatchlistPage", () => {
     expect(screen.getByRole("heading", { name: "Watchlist" })).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
     const t = within(table());
-    expect(t.getByText("At target")).toBeInTheDocument();
-    expect(t.getByText("Paused")).toBeInTheDocument();
-    expect(t.getByText("Restock alerts")).toBeInTheDocument();
+    expect(t.queryByRole("columnheader", { name: /status/i })).not.toBeInTheDocument();
+    expect(t.queryByText("At target")).not.toBeInTheDocument();
     expect(t.getByText("In stock")).toBeInTheDocument();
     expect(t.getByText("Out of stock")).toBeInTheDocument();
     expect(t.getByText("Unknown")).toBeInTheDocument();
-    expect(t.getByText("$100.00")).toBeInTheDocument();
+    // Cozy Chair: $100.00 against a $35.00 target → red; Acme Kettle $39.99 → red too.
+    expect(t.getByText("$100.00 USD")).toHaveAttribute("data-tone", "above");
+    expect(t.getByText("$39.99 USD")).toHaveAttribute("data-tone", "above");
     expect(t.getAllByText("$35.00").length).toBeGreaterThan(0);
     expect(t.getByText(/−11\.1%/)).toBeInTheDocument();
     expect(t.getByText(/\+3\.0%/)).toBeInTheDocument();
@@ -216,7 +221,11 @@ describe("WatchlistPage", () => {
       within(table()).getByRole("button", { name: "Actions for Acme Kettle" }),
     );
     await user.click(await screen.findByRole("menuitem", { name: "Pause" }));
-    expect(await within(table()).findByText("Paused")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        within(table()).getByRole("link", { name: "Acme Kettle" }).closest("tr"),
+      ).toHaveAttribute("data-paused", "true"),
+    );
     release();
   });
 

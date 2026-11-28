@@ -3,7 +3,7 @@ import type { TrendStats } from "@/api/queries/products";
 import { PctChange } from "@/components/watches/TrendCell";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, type Currency } from "@/lib/format";
 
 function Stat({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -17,9 +17,11 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
 export function StatsCards({
   stats,
   loading = false,
+  currency = "USD",
 }: {
   stats: TrendStats | undefined;
   loading?: boolean;
+  currency?: Currency;
 }) {
   const labels = ["Low / High", "Average", "Change", "vs 30-day avg"];
   if (loading || !stats) {
@@ -37,9 +39,9 @@ export function StatsCards({
   return (
     <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
       <Stat label="Low / High">
-        {formatMoney(stats.min)} / {formatMoney(stats.max)}
+        {formatMoney(stats.min, currency)} / {formatMoney(stats.max, currency)}
       </Stat>
-      <Stat label="Average">{formatMoney(stats.mean)}</Stat>
+      <Stat label="Average">{formatMoney(stats.mean, currency)}</Stat>
       <Stat label="Change">
         <PctChange pct={stats.pct_change ?? null} />
       </Stat>

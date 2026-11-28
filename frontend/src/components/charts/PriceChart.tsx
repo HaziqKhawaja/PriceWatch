@@ -9,7 +9,7 @@ import {
 } from "recharts";
 import type { TrendPoint } from "@/api/queries/products";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, type Currency } from "@/lib/format";
 import type { RangeKey } from "@/lib/ranges";
 import { useElementWidth } from "@/lib/useElementWidth";
 import { cn } from "@/lib/utils";
@@ -27,20 +27,25 @@ export interface PriceChartProps {
   series: TrendPoint[];
   targetPrice: number | null;
   rangeKey: RangeKey;
+  currency?: Currency;
   height?: number;
   className?: string;
 }
 
 export function ChartTooltipContent({
   point,
+  currency = "USD",
 }: {
   point: Pick<TrendPoint, "date" | "price" | "in_stock"> | null | undefined;
+  currency?: Currency;
 }) {
   if (!point) return null;
   return (
     <div className="rounded-lg border bg-card px-3 py-2 text-card-foreground shadow-md">
       <p className="text-xs text-muted-foreground">{formatTooltipDate(point.date)}</p>
-      <p className="tabular text-sm font-semibold">{formatMoney(point.price)}</p>
+      <p className="tabular text-sm font-semibold">
+        {formatMoney(point.price, currency)}
+      </p>
       {point.in_stock === false && (
         <p className="text-xs text-muted-foreground">Out of stock</p>
       )}
@@ -59,6 +64,7 @@ export function PriceChart({
   series,
   targetPrice,
   rangeKey,
+  currency = "USD",
   height = 320,
   className,
 }: PriceChartProps) {
@@ -89,10 +95,10 @@ export function PriceChart({
       aria-label="Price history chart"
       className={cn("w-full", className)}
     >
-      <p className="sr-only">{summarizeSeries(prices, rangeKey)}</p>
+      <p className="sr-only">{summarizeSeries(prices, rangeKey, currency)}</p>
       {targetPrice !== null && !targetInView && (
         <p className="mb-1 text-right text-xs text-accent-target">
-          Target {formatMoney(targetPrice)} is{" "}
+          Target {formatMoney(targetPrice, currency)} is{" "}
           {targetPrice > Math.max(...prices) ? "above" : "below"} this range
         </p>
       )}
@@ -115,7 +121,7 @@ export function PriceChart({
         <YAxis
           domain={yDomain}
           ticks={computeYTicks(yDomain)}
-          tickFormatter={formatYTick}
+          tickFormatter={(v: number) => formatYTick(v, currency)}
           tickLine={false}
           axisLine={false}
           width={64}
@@ -127,7 +133,7 @@ export function PriceChart({
             stroke="hsl(var(--accent-target))"
             strokeDasharray="6 4"
             label={{
-              value: `Target ${formatMoney(targetPrice)}`,
+              value: `Target ${formatMoney(targetPrice, currency)}`,
               position: "insideTopRight",
               fill: "hsl(var(--accent-target))",
               fontSize: 12,
@@ -139,6 +145,7 @@ export function PriceChart({
           content={({ active, payload }) =>
             active && payload?.length ? (
               <ChartTooltipContent
+                currency={currency}
                 point={payload[0]?.payload as TrendPoint | undefined}
               />
             ) : null

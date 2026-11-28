@@ -15,6 +15,7 @@ const PRODUCT: ProductWithWatch = {
   url: "http://shopalpha.mock/items/1001",
   title: "Aurora Headphones",
   external_id: "1001",
+  currency: "USD",
   current_price: "105.76",
   in_stock: true,
   scrape_status: "ok",

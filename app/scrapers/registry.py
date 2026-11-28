@@ -1,7 +1,7 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.scrapers.amazon import AmazonScraper
-from app.scrapers.base import BaseScraper, ParseError, ScrapeResult
+from app.scrapers.base import SUPPORTED_CURRENCIES, BaseScraper, ParseError, ScrapeResult
 from app.scrapers.bestbuy import BestBuyScraper
 from app.scrapers.betamart import BetaMartScraper
 from app.scrapers.gammagoods import GammaGoodsScraper
@@ -64,7 +64,7 @@ def detect(url: str, *, domain: str, rate_limit_seconds: float) -> Detection:
     response = fetch(url, domain=domain, rate_limit_seconds=rate_limit_seconds, expect="html")
     if looks_like_shopify(response) and product_handle(url):
         currency = page_currency(response.text)
-        if currency is not None and currency != "USD":
+        if currency is not None and currency not in SUPPORTED_CURRENCIES:
             raise ParseError(f"Unsupported currency {currency}", code="unsupported_currency")
         shopify = REGISTRY["shopify"]
         try:
@@ -73,6 +73,6 @@ def detect(url: str, *, domain: str, rate_limit_seconds: float) -> Detection:
             if exc.code != "not_found":  # a false positive: fall back to the page's own data
                 raise
         else:
-            return Detection(shopify, result)
+            return Detection(shopify, replace(result, currency=currency))
     generic = REGISTRY["generic"]
     return Detection(generic, generic.parse(response.text))

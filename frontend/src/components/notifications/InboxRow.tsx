@@ -44,7 +44,11 @@ export function InboxRow({
           </Tooltip>
         </div>
         <p className="text-sm">
-          <NotificationMessage message={n.message} price={n.price} />
+          <NotificationMessage
+            message={n.message}
+            price={n.price}
+            currency={n.currency}
+          />
         </p>
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <Link

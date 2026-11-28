@@ -4,7 +4,7 @@ import json
 from decimal import Decimal
 from html import escape
 
-from mock_retailers.catalog import CATALOG, ITEM_IDS, SKU_PREFIX, STORE_NAMES
+from mock_retailers.catalog import CATALOG, ITEM_IDS, SKU_PREFIX, STORE_NAMES, currency_of
 from mock_retailers.pricing import quote
 
 NOT_FOUND_HTML = (
@@ -53,7 +53,7 @@ def render_shopalpha(item_id: int, tick: int) -> str:
         "offers": {
             "@type": "Offer",
             "price": f"{price:.2f}",
-            "priceCurrency": "USD",
+            "priceCurrency": currency_of("shopalpha", item_id),
             "availability": "https://schema.org/" + ("InStock" if in_stock else "OutOfStock"),
         },
     }

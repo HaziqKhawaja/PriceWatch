@@ -16,6 +16,7 @@ function w(
       id,
       title,
       url: "u",
+      currency: "USD",
       current_price: price,
       in_stock: true,
       scrape_status: "ok",

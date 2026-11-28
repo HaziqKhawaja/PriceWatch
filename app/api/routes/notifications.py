@@ -19,6 +19,7 @@ _COLUMNS = (
     Notification.type,
     Notification.message,
     Notification.price,
+    Product.currency,
     Notification.created_at,
     Notification.delivered,
     Notification.delivery_error,

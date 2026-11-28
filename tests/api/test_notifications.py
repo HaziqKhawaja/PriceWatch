@@ -68,6 +68,7 @@ def test_list_own_newest_first(client, auth_headers, db_session, user, other, pr
     assert first["watch_id"] == new.watch_id
     assert first["type"] == "restock"
     assert first["price"] is None
+    assert first["currency"] == "USD"
     assert first["delivered"] is False
     assert first["read_at"] is None
     assert second["price"] == "9.99"
@@ -118,3 +119,12 @@ def test_mark_read_other_user_404(client, other_headers, db_session, user, produ
 
 def test_mark_read_unknown_404(client, auth_headers):
     assert client.post(f"{URL}/999999/read", headers=auth_headers).status_code == 404
+
+
+def test_currency_follows_product(client, auth_headers, db_session, user, product):
+    product.currency = "CAD"
+    n = notify(db_session, user, product, price="9.99")
+    body = client.get(URL, headers=auth_headers).json()
+    assert body["items"][0]["currency"] == "CAD"
+    resp = client.post(f"{URL}/{n.id}/read", headers=auth_headers)
+    assert resp.json()["currency"] == "CAD"

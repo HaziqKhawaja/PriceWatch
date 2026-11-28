@@ -86,12 +86,26 @@ def test_shopify_variant_required_propagates(mock):
     assert info.value.code == "variant_required"
 
 
-def test_shopify_non_usd_rejected_before_fetching_js(mock):
-    page(mock, "/products/wool-beanie", real_html("shopify_product_page_cad.html"))
+def test_shopify_unsupported_currency_rejected_before_fetching_js(mock):
+    html = real_html("shopify_product_page_cad.html").replace("CAD", "EUR")
+    page(mock, "/products/wool-beanie", html)
     with pytest.raises(ParseError) as info:
         detect(f"http://{HOST}/products/wool-beanie", **KW)
     assert info.value.code == "unsupported_currency"
     assert fetched_paths(mock) == ["/robots.txt", "/products/wool-beanie"]
+
+
+def test_shopify_cad_page_currency_passes_through(mock):
+    page(mock, "/products/wool-beanie", real_html("shopify_product_page_cad.html"))
+    page(
+        mock,
+        "/products/wool-beanie.js",
+        json_fixture("shopify_single_variant.json"),
+        content_type="text/javascript; charset=utf-8",
+    )
+    detection = detect(f"http://{HOST}/products/wool-beanie", **KW)
+    assert detection.scraper.key == "shopify"
+    assert detection.result.currency == "CAD"
 
 
 def test_shopify_signal_without_handle_falls_back_to_generic(mock):

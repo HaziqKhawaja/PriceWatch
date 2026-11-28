@@ -30,7 +30,8 @@ export const HISTORY_PAGE_SIZE = 20;
 
 export const productKeys = {
   detail: (id: number) => ["product", id] as const,
-  trends: (id: number, days: number) => ["trends", id, days] as const,
+  trends: (id: number, days: number, hours?: number) =>
+    ["trends", id, days, hours ?? null] as const,
   history: (id: number) => ["history", id] as const,
 };
 
@@ -74,13 +75,13 @@ export function useProduct(id: number) {
 }
 
 /** GET /products/{id}/trends?days= (daily normalized series + stats). */
-export function useTrends(id: number, days: number) {
+export function useTrends(id: number, days: number, hours?: number) {
   return useQuery({
-    queryKey: productKeys.trends(id, days),
+    queryKey: productKeys.trends(id, days, hours),
     queryFn: () =>
       unwrap(
         api.GET("/api/v1/products/{product_id}/trends", {
-          params: { path: { product_id: id }, query: { days } },
+          params: { path: { product_id: id }, query: hours ? { days, hours } : { days } },
         }),
       ),
     enabled: Number.isInteger(id) && id > 0,

@@ -57,7 +57,7 @@ def _payload(db: Session, notification: Notification) -> dict:
         "target_price": _float(watch.target_price),
         "previous_price": _float(previous_price),
         "in_stock": product.in_stock,
-        "currency": "USD",
+        "currency": product.currency,
         "triggered_at": triggered_at,
     }
 

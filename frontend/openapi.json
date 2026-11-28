@@ -679,6 +679,25 @@
             }
           },
           {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 168,
+                  "minimum": 1,
+                  "description": "Raw snapshots from the last N hours; overrides `days`."
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hours"
+            }
+          },
+          {
             "name": "include_outliers",
             "in": "query",
             "required": false,
@@ -1313,6 +1332,14 @@
             ],
             "title": "Price"
           },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "CAD"
+            ],
+            "title": "Currency"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -1355,6 +1382,7 @@
           "type",
           "message",
           "price",
+          "currency",
           "created_at",
           "delivered",
           "delivery_error",
@@ -1590,6 +1618,14 @@
             ],
             "title": "External Id"
           },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "CAD"
+            ],
+            "title": "Currency"
+          },
           "current_price": {
             "anyOf": [
               {
@@ -1682,6 +1718,7 @@
           "url",
           "title",
           "external_id",
+          "currency",
           "current_price",
           "in_stock",
           "last_scraped_at",
@@ -1720,6 +1757,14 @@
               }
             ],
             "title": "External Id"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "CAD"
+            ],
+            "title": "Currency"
           },
           "current_price": {
             "anyOf": [
@@ -1816,6 +1861,7 @@
           "url",
           "title",
           "external_id",
+          "currency",
           "current_price",
           "in_stock",
           "last_scraped_at",
@@ -2220,9 +2266,28 @@
             "type": "integer",
             "title": "Product Id"
           },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "CAD"
+            ],
+            "title": "Currency"
+          },
           "days": {
             "type": "integer",
             "title": "Days"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hours"
           },
           "include_outliers": {
             "type": "boolean",
@@ -2242,6 +2307,7 @@
         "type": "object",
         "required": [
           "product_id",
+          "currency",
           "days",
           "include_outliers",
           "series",
@@ -2390,6 +2456,14 @@
             "type": "string",
             "title": "Url"
           },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "CAD"
+            ],
+            "title": "Currency"
+          },
           "current_price": {
             "anyOf": [
               {
@@ -2463,6 +2537,7 @@
           "id",
           "title",
           "url",
+          "currency",
           "current_price",
           "in_stock",
           "scrape_status",

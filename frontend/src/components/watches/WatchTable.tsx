@@ -10,8 +10,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatMoney } from "@/lib/format";
+import { PriceDisplay } from "./PriceDisplay";
 import { cn } from "@/lib/utils";
-import { StatusBadges } from "./StatusBadges";
 import { ScrapeStatusBadge } from "./ScrapeStatusBadge";
 import { StockBadge } from "./StockBadge";
 import type { SortKey, SortState } from "./sortWatches";
@@ -73,7 +73,6 @@ export function WatchTable({ items, sort, onSort }: Props) {
             <TableHead className="text-right">Target</TableHead>
             <SortHead label="30d" sortKey="change" sort={sort} onSort={onSort} />
             <TableHead>Stock</TableHead>
-            <SortHead label="Status" sortKey="status" sort={sort} onSort={onSort} />
             <TableHead className="w-10">
               <span className="sr-only">Actions</span>
             </TableHead>
@@ -81,7 +80,13 @@ export function WatchTable({ items, sort, onSort }: Props) {
         </TableHeader>
         <TableBody>
           {items.map((w) => (
-            <TableRow key={w.id} className={cn(!w.active && "text-muted-foreground")}>
+            <TableRow
+              key={w.id}
+              data-paused={!w.active || undefined}
+              className={cn(
+                !w.active && "text-muted-foreground [&>td:not(:last-child)]:opacity-50",
+              )}
+            >
               <TableCell className="max-w-[18rem]">
                 <Link
                   to={`/products/${w.product_id}`}
@@ -89,15 +94,24 @@ export function WatchTable({ items, sort, onSort }: Props) {
                 >
                   {w.product.title}
                 </Link>
-                <div className="truncate text-xs text-muted-foreground">
+                <a
+                  href={w.product.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
+                >
                   {w.retailer.name}
-                </div>
+                </a>
               </TableCell>
-              <TableCell className="tabular text-right">
-                {formatMoney(w.product.current_price)}
+              <TableCell className="whitespace-nowrap text-right">
+                <PriceDisplay
+                  price={w.product.current_price}
+                  currency={w.product.currency}
+                  target={w.target_price}
+                />
               </TableCell>
               <TableCell className="tabular text-right text-muted-foreground">
-                {formatMoney(w.target_price)}
+                {formatMoney(w.target_price, w.product.currency)}
               </TableCell>
               <TableCell>
                 <TrendCell watch={w} />
@@ -114,9 +128,6 @@ export function WatchTable({ items, sort, onSort }: Props) {
                     code={w.product.scrape_error_code}
                   />
                 </div>
-              </TableCell>
-              <TableCell>
-                <StatusBadges watch={w} />
               </TableCell>
               <TableCell>
                 <WatchRowMenu watch={w} />

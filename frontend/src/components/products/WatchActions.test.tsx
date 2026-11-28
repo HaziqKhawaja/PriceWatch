@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Watch } from "@/api/queries/watches";
 import { renderWithProviders } from "@/test/utils";
-import { WatchActions } from "./WatchActions";
+import { WatchActions, WatchBadges } from "./WatchActions";
 
 const watch = {
   id: 1,
@@ -31,24 +31,30 @@ describe("WatchActions", () => {
     expect(screen.queryByRole("button", { name: "Edit watch" })).not.toBeInTheDocument();
   });
 
-  it("shows watch badges and an always-present edit button", async () => {
+  it("shows only the edit button when watching", async () => {
     const onEdit = vi.fn();
     renderWithProviders(
       <WatchActions watch={watch} onEdit={onEdit} onCreate={vi.fn()} />,
     );
-    expect(screen.getByText("Watching")).toBeInTheDocument();
-    expect(screen.getByText("Target $35.00")).toBeInTheDocument();
-    expect(screen.getByText("Restock alerts")).toBeInTheDocument();
+    expect(screen.queryByText("Watching")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Edit watch" }));
     expect(onEdit).toHaveBeenCalledTimes(1);
   });
 
+  it("renders Watching first, then target and restock badges", () => {
+    const { container } = renderWithProviders(<WatchBadges watch={watch} />);
+    expect(container.textContent).toBe("WatchingTarget $35.00Restock alerts");
+  });
+
+  it("renders nothing when not watching", () => {
+    const { container } = renderWithProviders(<WatchBadges watch={null} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("shows Paused and hides empty badges", () => {
     renderWithProviders(
-      <WatchActions
+      <WatchBadges
         watch={{ ...watch, active: false, target_price: null, notify_on_restock: false }}
-        onEdit={vi.fn()}
-        onCreate={vi.fn()}
       />,
     );
     expect(screen.getByText("Paused")).toBeInTheDocument();

@@ -53,6 +53,22 @@ def test_detect_success(monkeypatch, robots, capsys):
     assert "title: Widget" in out and "external_id: W-1" in out
 
 
+@pytest.mark.parametrize(
+    ("url", "currency", "expected"),
+    [
+        (URL, "CAD", "CAD"),
+        (URL, None, "USD"),
+        ("https://shop.example.ca/p/1", None, "CAD"),
+    ],
+)
+def test_currency_resolved(monkeypatch, robots, capsys, url, currency, expected):
+    monkeypatch.setattr(cli, "get_scraper_for_url", lambda u: None)
+    res = ScrapeResult(Decimal("19.99"), True, "Widget", "W-1", currency)
+    monkeypatch.setattr(cli, "detect", lambda *a, **k: Detection(FakeScraper(), res))
+    assert cli.main(["check_url", url]) == 0
+    assert f"price: 19.99 {expected}" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(("stock", "text"), [(None, "unknown"), (False, "no")])
 def test_stock_rendering(monkeypatch, robots, capsys, stock, text):
     monkeypatch.setattr(cli, "get_scraper_for_url", lambda url: None)

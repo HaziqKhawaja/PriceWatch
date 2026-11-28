@@ -376,6 +376,11 @@ export interface components {
             /** Price */
             price: string | null;
             /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "USD" | "CAD";
+            /**
              * Created At
              * Format: date-time
              */
@@ -469,6 +474,11 @@ export interface components {
             title: string;
             /** External Id */
             external_id: string | null;
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "USD" | "CAD";
             /** Current Price */
             current_price: string | null;
             /** In Stock */
@@ -503,6 +513,11 @@ export interface components {
             title: string;
             /** External Id */
             external_id: string | null;
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "USD" | "CAD";
             /** Current Price */
             current_price: string | null;
             /** In Stock */
@@ -653,8 +668,15 @@ export interface components {
         TrendsResponse: {
             /** Product Id */
             product_id: number;
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "USD" | "CAD";
             /** Days */
             days: number;
+            /** Hours */
+            hours?: number | null;
             /** Include Outliers */
             include_outliers: boolean;
             /** Series */
@@ -716,6 +738,11 @@ export interface components {
             title: string;
             /** Url */
             url: string;
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "USD" | "CAD";
             /** Current Price */
             current_price: string | null;
             /** In Stock */
@@ -1252,6 +1279,7 @@ export interface operations {
         parameters: {
             query?: {
                 days?: number;
+                hours?: number | null;
                 include_outliers?: boolean;
             };
             header?: never;

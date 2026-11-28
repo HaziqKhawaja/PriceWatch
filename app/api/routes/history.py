@@ -8,16 +8,27 @@ from app.api.deps import CurrentUser, DbSession
 from app.models import PriceSnapshot, Product
 from app.schemas.common import Page
 from app.schemas.history import SnapshotRead, TrendsResponse
-from app.services.analytics import TrendsResult, build_trends, snapshots_to_frame
+from app.services.analytics import (
+    TrendsResult,
+    build_hourly_trends,
+    build_trends,
+    snapshots_to_frame,
+)
 
 router = APIRouter(prefix="/products", tags=["history"])
 
 Days = Annotated[int, Query(ge=1, le=3650)]
+Hours = Annotated[
+    int,
+    Query(ge=1, le=168, description="Raw snapshots from the last N hours; overrides `days`."),
+]
 
 
-def _require_product(db: DbSession, product_id: int) -> None:
-    if db.get(Product, product_id) is None:
+def _require_product(db: DbSession, product_id: int) -> Product:
+    product = db.get(Product, product_id)
+    if product is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    return product
 
 
 def _load_frame(db: DbSession, product_id: int):
@@ -31,7 +42,7 @@ def _load_frame(db: DbSession, product_id: int):
 
 def _series_records(result: TrendsResult) -> list[dict]:
     series = result.series.copy()
-    series["date"] = series["date"].map(lambda d: d.isoformat())
+    series["date"] = series["date"].map(lambda d: d if isinstance(d, str) else d.isoformat())
     return series.to_dict("records")
 
 
@@ -62,13 +73,21 @@ def get_trends(
     db: DbSession,
     user: CurrentUser,
     days: Days = 90,
+    hours: Hours | None = None,
     include_outliers: bool = False,
 ):
-    _require_product(db, product_id)
-    result = build_trends(_load_frame(db, product_id), days, include_outliers)
+    product = _require_product(db, product_id)
+    frame = _load_frame(db, product_id)
+    if hours is not None:
+        result = build_hourly_trends(frame, hours, include_outliers)
+        days = max(1, -(-hours // 24))
+    else:
+        result = build_trends(frame, days, include_outliers)
     return TrendsResponse(
         product_id=product_id,
+        currency=product.currency,
         days=days,
+        hours=hours,
         include_outliers=include_outliers,
         series=_series_records(result),
         stats=result.stats,

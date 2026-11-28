@@ -51,6 +51,33 @@ const price = () => screen.getByLabelText("Target price");
 const webhook = () => screen.getByLabelText("Webhook URL");
 const save = () => screen.getByRole("button", { name: "Save changes" });
 
+describe("EditWatchSheet currency prefix", () => {
+  it("shows $ by default and CA$ for CAD products", () => {
+    const { unmount } = renderWithProviders(
+      <EditWatchSheet
+        open
+        onOpenChange={vi.fn()}
+        productTitle="Acme Kettle"
+        watch={watch}
+        productId={3}
+      />,
+    );
+    expect(screen.getByText("$")).toBeInTheDocument();
+    unmount();
+    renderWithProviders(
+      <EditWatchSheet
+        open
+        onOpenChange={vi.fn()}
+        productTitle="Acme Kettle"
+        watch={watch}
+        productId={3}
+        currency="CAD"
+      />,
+    );
+    expect(screen.getByText("CA$")).toBeInTheDocument();
+  });
+});
+
 describe("EditWatchSheet unknown stock", () => {
   function setupUnknown(stockUnknown: boolean, w: Watch = watch) {
     return renderWithProviders(

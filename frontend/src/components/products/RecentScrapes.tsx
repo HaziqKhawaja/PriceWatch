@@ -12,10 +12,21 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { StockBadge } from "@/components/watches/StockBadge";
-import { formatDateTime, formatMoney, formatRelativeTime } from "@/lib/format";
+import {
+  formatDateTime,
+  formatMoney,
+  formatRelativeTime,
+  type Currency,
+} from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export function RecentScrapes({ productId }: { productId: number }) {
+export function RecentScrapes({
+  productId,
+  currency = "USD",
+}: {
+  productId: number;
+  currency?: Currency;
+}) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const history = useHistory(productId, { enabled: open });
@@ -74,7 +85,7 @@ export function RecentScrapes({ productId }: { productId: number }) {
                           </span>
                         </TableCell>
                         <TableCell className="tabular text-right">
-                          {formatMoney(s.price)}
+                          {formatMoney(s.price, currency)}
                         </TableCell>
                         <TableCell>
                           {s.in_stock === null ? (

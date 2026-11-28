@@ -104,6 +104,7 @@ class ShopifyScraper(BaseScraper):
             in_stock=in_stock,
             title=title.strip(),
             external_id=str(external_id).strip() if external_id else None,
+            currency=None,  # the .js endpoint publishes no currency
         )
 
 

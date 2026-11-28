@@ -3,7 +3,31 @@ import type { Watch } from "@/api/queries/watches";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, type Currency } from "@/lib/format";
+
+/** Watch state labels: Watching/Paused first, then target and restock alerts. */
+export function WatchBadges({
+  watch,
+  currency = "USD",
+}: {
+  watch: Watch | null | undefined;
+  currency?: Currency;
+}) {
+  if (!watch) return null;
+  return (
+    <>
+      <Badge variant={watch.active ? "default" : "secondary"}>
+        {watch.active ? "Watching" : "Paused"}
+      </Badge>
+      {watch.target_price && (
+        <Badge variant="outline">
+          Target {formatMoney(watch.target_price, currency)}
+        </Badge>
+      )}
+      {watch.notify_on_restock && <Badge variant="outline">Restock alerts</Badge>}
+    </>
+  );
+}
 
 export function WatchActions({
   watch,
@@ -27,18 +51,9 @@ export function WatchActions({
   }
 
   return (
-    <>
-      <Badge variant={watch.active ? "default" : "secondary"}>
-        {watch.active ? "Watching" : "Paused"}
-      </Badge>
-      {watch.target_price && (
-        <Badge variant="outline">Target {formatMoney(watch.target_price)}</Badge>
-      )}
-      {watch.notify_on_restock && <Badge variant="outline">Restock alerts</Badge>}
-      <Button variant="outline" size="sm" onClick={onEdit}>
-        <Pencil aria-hidden="true" />
-        Edit watch
-      </Button>
-    </>
+    <Button variant="outline" size="sm" onClick={onEdit}>
+      <Pencil aria-hidden="true" />
+      Edit watch
+    </Button>
   );
 }

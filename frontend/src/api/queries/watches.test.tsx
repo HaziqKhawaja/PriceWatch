@@ -23,6 +23,7 @@ function makeSummary(overrides: Partial<WatchSummary> = {}): WatchSummary {
       id: 10,
       title: "Kettle",
       url: "http://shopalpha.mock/items/1",
+      currency: "USD",
       current_price: "39.99",
       in_stock: true,
       scrape_status: "ok",

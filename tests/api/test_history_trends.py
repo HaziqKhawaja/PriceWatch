@@ -77,6 +77,7 @@ def test_trends_shape(client, auth_headers, product):
     assert resp.status_code == 200
     body = resp.json()
     assert body["product_id"] == product.id
+    assert body["currency"] == "USD"
     assert body["days"] == 90
     assert body["include_outliers"] is False
     series = body["series"]
@@ -211,3 +212,43 @@ def test_unknown_stock_in_history_trends_and_csv(client, auth_headers, db_sessio
         resp = client.get(f"{BASE}/{product.id}/{suffix}", headers=auth_headers)
         rows = list(csv.DictReader(io.StringIO(resp.text)))
         assert rows and all(r["in_stock"] == "" for r in rows)
+
+
+def test_trends_currency_follows_product(client, auth_headers, product, db_session):
+    product.currency = "CAD"
+    db_session.flush()
+    body = client.get(f"{BASE}/{product.id}/trends", headers=auth_headers).json()
+    assert body["currency"] == "CAD"
+
+
+def test_trends_hours_returns_raw_snapshots(client, auth_headers, db_session):
+    p = make_product(db_session, n_days=0)
+    now = datetime.now(UTC)
+    for hours_ago, price in [(30, 50), (20, 52), (10, 51), (2, 49)]:
+        db_session.add(
+            PriceSnapshot(
+                product_id=p.id,
+                price=Decimal(price),
+                in_stock=True,
+                scraped_at=now - timedelta(hours=hours_ago),
+            )
+        )
+    db_session.flush()
+    body = client.get(f"{BASE}/{p.id}/trends?hours=24", headers=auth_headers).json()
+    assert body["hours"] == 24
+    assert body["days"] == 1
+    assert [pt["price"] for pt in body["series"]] == [50.0, 52.0, 51.0, 49.0]
+    assert all("T" in pt["date"] for pt in body["series"])
+    assert body["stats"]["min"] == 49.0
+    assert body["stats"]["current"] == 49.0
+
+
+def test_trends_without_hours_reports_null(client, auth_headers, product):
+    body = client.get(f"{BASE}/{product.id}/trends", headers=auth_headers).json()
+    assert body["hours"] is None
+
+
+@pytest.mark.parametrize("hours", [0, 169])
+def test_trends_hours_validation(client, auth_headers, product, hours):
+    resp = client.get(f"{BASE}/{product.id}/trends?hours={hours}", headers=auth_headers)
+    assert resp.status_code == 422
