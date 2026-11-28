@@ -70,13 +70,18 @@ class SlidingWindowLimiter:
 login_email_failures = SlidingWindowLimiter(5, 15 * 60)
 login_ip_attempts = SlidingWindowLimiter(20, 15 * 60)
 register_ip_attempts = SlidingWindowLimiter(5, 60 * 60)
+# Keyed by str(user.id).
+verify_email_sends = SlidingWindowLimiter(3, 60 * 60)
 
 
-def too_many(kind: Literal["login", "sign-up"], retry_after: float) -> HTTPException:
+def too_many(
+    kind: Literal["login", "sign-up", "verification email"], retry_after: float
+) -> HTTPException:
     minutes = max(1, math.ceil(retry_after / 60))
     unit = "minute" if minutes == 1 else "minutes"
+    what = "verification emails" if kind == "verification email" else f"{kind} attempts"
     return HTTPException(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-        detail=f"Too many {kind} attempts. Try again in {minutes} {unit}.",
+        detail=f"Too many {what}. Try again in {minutes} {unit}.",
         headers={"Retry-After": str(math.ceil(retry_after))},
     )

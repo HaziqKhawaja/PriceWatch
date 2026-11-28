@@ -118,6 +118,49 @@ describe("NotificationsPage", () => {
     expect((await screen.findAllByText("HTTP 500")).length).toBeGreaterThan(0);
   });
 
+  it("shows the email status with the error in a tooltip", async () => {
+    serve(
+      [],
+      [
+        note(1, { email_status: "sent", read_at: READ }),
+        note(2, { email_status: "failed", email_error: "SMTP down", read_at: READ }),
+        note(3, {
+          email_status: "skipped",
+          email_error: "Email address not verified",
+          read_at: READ,
+        }),
+        note(4, { read_at: READ }),
+      ],
+    );
+    const user = userEvent.setup();
+    renderPage("/notifications?tab=all");
+    const rows = await screen.findAllByRole("listitem");
+    expect(within(rows[0]!).getByText("Emailed")).toBeInTheDocument();
+    expect(within(rows[2]!).getByText("Email skipped")).toBeInTheDocument();
+    expect(within(rows[3]!).queryByText(/Email/)).toBeNull();
+    await user.hover(within(rows[1]!).getByText("Email failed"));
+    expect((await screen.findAllByText("SMTP down")).length).toBeGreaterThan(0);
+  });
+
+  it("shows the skip reason in a tooltip", async () => {
+    serve(
+      [],
+      [
+        note(1, {
+          email_status: "skipped",
+          email_error: "Email address not verified",
+          read_at: READ,
+        }),
+      ],
+    );
+    const user = userEvent.setup();
+    renderPage("/notifications?tab=all");
+    await user.hover(await screen.findByText("Email skipped"));
+    expect(
+      (await screen.findAllByText("Email address not verified")).length,
+    ).toBeGreaterThan(0);
+  });
+
   it("shows the absolute time in a tooltip", async () => {
     serve([], [note(1, { read_at: READ })]);
     const user = userEvent.setup();

@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { Check, TriangleAlert } from "lucide-react";
+import { Check, Mail, TriangleAlert } from "lucide-react";
 import type { Notification } from "@/api/queries/notifications";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -76,6 +76,7 @@ export function InboxRow({
               Delivered
             </span>
           ) : null}
+          <EmailStatus status={n.email_status} error={n.email_error} />
         </div>
       </div>
       {unread && (
@@ -84,5 +85,41 @@ export function InboxRow({
         </Button>
       )}
     </li>
+  );
+}
+
+function EmailStatus({
+  status,
+  error,
+}: {
+  status: Notification["email_status"];
+  error: Notification["email_error"];
+}) {
+  if (status === "sent") {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+        <Mail aria-hidden="true" className="h-3.5 w-3.5" />
+        Emailed
+      </span>
+    );
+  }
+  if (status !== "failed" && status !== "skipped") return null;
+  const failed = status === "failed";
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          tabIndex={0}
+          className={cn(
+            "inline-flex items-center gap-1 text-xs",
+            failed ? "text-price-up" : "text-muted-foreground",
+          )}
+        >
+          <Mail aria-hidden="true" className="h-3.5 w-3.5" />
+          {failed ? "Email failed" : "Email skipped"}
+        </span>
+      </TooltipTrigger>
+      {error && <TooltipContent>{error}</TooltipContent>}
+    </Tooltip>
   );
 }

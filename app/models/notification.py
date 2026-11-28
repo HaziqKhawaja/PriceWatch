@@ -24,7 +24,10 @@ if TYPE_CHECKING:
 
 class Notification(Base):
     __tablename__ = "notifications"
-    __table_args__ = (CheckConstraint("type IN ('price_drop', 'restock')", name="type"),)
+    __table_args__ = (
+        CheckConstraint("type IN ('price_drop', 'restock')", name="type"),
+        CheckConstraint("email_status IN ('sent', 'failed', 'skipped')", name="email_status"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
     watch_id: Mapped[int] = mapped_column(ForeignKey("watches.id", ondelete="CASCADE"))
@@ -34,6 +37,8 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     delivered: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     delivery_error: Mapped[str | None] = mapped_column(Text)
+    email_status: Mapped[str | None] = mapped_column(Text)
+    email_error: Mapped[str | None] = mapped_column(Text)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     watch: Mapped["Watch"] = relationship(back_populates="notifications")

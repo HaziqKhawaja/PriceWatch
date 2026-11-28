@@ -7,6 +7,10 @@ import { setupServer } from "msw/node";
  * care override it with `server.use(...)`.
  */
 export const defaultHandlers = [
+  // Signed out unless a test serves a user: components reading useMe() must not hit an unhandled request.
+  http.get("*/api/v1/auth/me", () =>
+    HttpResponse.json({ detail: "Not authenticated" }, { status: 401 }),
+  ),
   http.get("*/api/v1/notifications", ({ request }) => {
     const params = new URL(request.url).searchParams;
     return HttpResponse.json({

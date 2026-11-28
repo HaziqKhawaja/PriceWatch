@@ -8,7 +8,7 @@ PriceWatch is an e-commerce price and stock tracker built with FastAPI, SQLAlche
 - Polite by design: obeys robots.txt, honest User-Agent, per-site rate limits, and backs off or stops when a site refuses.
 - Retries with exponential backoff (1s, 2s, 4s), per-retailer rate limiting, and tracked scrape runs.
 - Pandas analytics: outlier filtering, daily resampling, 7/30-day moving averages, summary stats.
-- Alerts: price-below-target and restock notifications, stored in the DB and optionally delivered to a webhook.
+- Alerts: price-below-target and restock notifications, stored in the DB and optionally delivered to a webhook or emailed (opt-in per watch, verified address only, over any SMTP provider).
 - CSV export of raw or normalized price history.
 - JWT authentication with `user` and `admin` roles: bearer tokens for API clients, httpOnly cookie sessions with CSRF protection and sliding renewal for the web app.
 - Web frontend: React + TypeScript dashboard with a watchlist, price-history charts, watch editing, and an alerts inbox.
@@ -25,7 +25,7 @@ make up
 
 Then open http://localhost:5173 for the web app (register an account, or sign in as the seeded admin), or http://localhost:8000/docs for Swagger UI. The API container runs `alembic upgrade head`, seeds the three retailers, seeds an admin user from `ADMIN_EMAIL` / `ADMIN_PASSWORD` (if that user does not already exist), and starts uvicorn on port 8000. Health check: `GET http://localhost:8000/health`.
 
-Other exposed ports: Postgres on 5432, test Postgres on 5433, mock retailers on 8080.
+Other exposed ports: Postgres on 5432, test Postgres on 5433, mock retailers on 8080, and Mailpit on 1025 (SMTP) and 8025. Email sent by the local stack (verification links, alert emails) is caught by Mailpit; read it at http://localhost:8025.
 
 New products start with a single price point, so charts stay empty until scrapes accumulate. For a demo, backfill 90 days of synthetic history with `make seed-history` (dev only; see [Frontend](#frontend)).
 
@@ -150,6 +150,14 @@ Loaded from the environment (and `.env`) by `app/config.py`. Defaults below are 
 | `ADMIN_EMAIL` | unset | Admin seeded at startup (skipped if unset) |
 | `ADMIN_PASSWORD` | unset | Password for the seeded admin |
 | `LOG_LEVEL` | `INFO` | Log level |
+| `SMTP_HOST` | empty | SMTP server; empty disables email alerts. Compose sets `mailpit` for the api |
+| `SMTP_PORT` | `587` | SMTP port (compose: `1025`) |
+| `SMTP_USERNAME` | empty | SMTP login; skipped when empty |
+| `SMTP_PASSWORD` | empty | SMTP password (secret, never logged) |
+| `SMTP_SECURITY` | `starttls` | `starttls`, `ssl` (implicit TLS) or `none` (local Mailpit only; refused in production) |
+| `SMTP_FROM` | `PriceWatch <alerts@localhost>` | From header; its domain must be verified with your provider |
+| `SMTP_TIMEOUT_SECONDS` | `10` | Timeout for connecting and for each SMTP command |
+| `APP_BASE_URL` | `http://localhost:5173` | Public origin of the web app, used for links in emails; must be https in production |
 | `WEBHOOK_ALLOWED_HOSTS` | empty | Comma-separated hostnames exempt from the webhook private-address block (local testing only) |
 
 The mock retailer service also reads `MOCK_TICK_SECONDS` (default 300): mock prices and stock change each time the tick window rolls over, so lower it to see price movement sooner. It is not in `.env.example`; set it in the `mock-retailers` service environment in `docker-compose.yml` if you want to change it.
@@ -164,11 +172,11 @@ app/
   scheduler.py   APScheduler scrape job
   seed.py        retailers + admin seeding (run by entrypoint)
   seed_history.py  dev-only demo price-history backfill (make seed-history)
-  api/           deps (auth, admin guard) and routes/ (auth, products, history, watches, notifications, admin)
+  api/           deps (auth, admin guard) and routes/ (auth, email, products, history, watches, notifications, admin)
   models/        SQLAlchemy models: user, retailer, product, price_snapshot, watch, notification, scrape_run
   schemas/       Pydantic request/response models
   scrapers/      base interface, registry, shopalpha, betamart, gammagoods
-  services/      auth, products, scraping, scrape_runs, rate_limit, analytics, alerts, webhooks
+  services/      auth, products, scraping, scrape_runs, rate_limit, analytics, alerts, webhooks, tokens, mailer, email_alerts
 mock_retailers/  standalone FastAPI app serving the fake stores
 frontend/        React web app (see Frontend below)
 alembic/         migrations
@@ -185,6 +193,7 @@ tests/           pytest suite
 - Price drop: uses a per-watch `price_alert_active` flag. Fires once when the price is at or below `target_price` and the flag is off; the flag re-arms when the price rises above target or when `target_price` is changed via PATCH.
 - Restock: fires when `notify_on_restock` is set and stock goes from out to in.
 - Each trigger inserts a notification; if the watch has a `webhook_url`, a JSON payload is POSTed after commit (5s timeout, no retries). Delivery status is recorded on the notification and a webhook failure never fails the scrape.
+- Email: a watch with `notify_by_email` also gets one email per notification, sent right after webhook delivery, only to the account's address and only once it is verified (registration emails a verification link; `POST /auth/verify-email/send` sends another, 3 per hour). Unverified accounts and servers without `SMTP_HOST` record the email as `skipped`; SMTP failures record `failed`. Every email carries an unsubscribe link and RFC 8058 one-click headers. Nothing is retried.
 - Webhook URLs must point at public addresses. Loopback, private, link-local (cloud metadata), CGNAT and similar ranges are rejected with 422 when the watch is saved, and are checked again when the socket opens, against the exact IP the request connects to, which defeats DNS rebinding. Redirects are not followed. To test against a receiver on your machine, set `WEBHOOK_ALLOWED_HOSTS=host.docker.internal` in `.env`.
 
 ## Frontend
@@ -196,7 +205,7 @@ The web app lives in `frontend/`. The full design is in [FRONTEND_SPEC.md](FRONT
 **Screens.**
 - **Watchlist (home):** a table with 30-day sparklines, sorting, pause/resume and delete, plus an alert strip.
 - **Product detail:** a price chart with the target line, a 7D/30D/90D/All range selector, stats, recent scrapes and CSV download.
-- **Edit watch sheet:** target price, restock alerts, webhook URL, active.
+- **Edit watch sheet:** target price, restock alerts, email alerts, webhook URL, active.
 - **Alerts inbox:** a notification bell polls every 45 s and shows toasts for new alerts.
 - **Login and register.**
 - Light and dark themes.
@@ -270,9 +279,9 @@ Step-by-step setup, rollback and smoke tests are in [docs/deploy.md](docs/deploy
 
 From SPEC.md section 15:
 
-- Webhooks are not retried and payloads are not signed.
+- Webhooks and email alerts are not retried, and webhook payloads are not signed.
 - No snapshot retention or partitioning yet.
-- USD only; no email alerts.
+- USD and CAD only.
 - Big retailers block bots; Amazon is unsupported without official API access, and Walmart and Target often end up `blocked`. That is the intended outcome of the polite policy.
 - Some stores publish no stock data; their products have unknown stock and no restock alerts.
 - JavaScript-rendered prices are unsupported.

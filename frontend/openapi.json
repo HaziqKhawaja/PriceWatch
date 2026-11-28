@@ -127,6 +127,59 @@
         ]
       }
     },
+    "/api/v1/auth/verify-email/send": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Send Verification",
+        "operationId": "send_verification_api_v1_auth_verify_email_send_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/verify-email": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Verify Email",
+        "operationId": "verify_email_api_v1_auth_verify_email_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEmail"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/retailers": {
       "get": {
         "tags": [
@@ -1206,6 +1259,48 @@
         }
       }
     },
+    "/api/v1/email/unsubscribe": {
+      "post": {
+        "tags": [
+          "email"
+        ],
+        "summary": "Unsubscribe",
+        "operationId": "unsubscribe_api_v1_email_unsubscribe_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsubscribeResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -1360,6 +1455,33 @@
             ],
             "title": "Delivery Error"
           },
+          "email_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "sent",
+                  "failed",
+                  "skipped"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Status"
+          },
+          "email_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Error"
+          },
           "read_at": {
             "anyOf": [
               {
@@ -1386,6 +1508,8 @@
           "created_at",
           "delivered",
           "delivery_error",
+          "email_status",
+          "email_error",
           "read_at"
         ],
         "title": "NotificationRead"
@@ -2315,6 +2439,26 @@
         ],
         "title": "TrendsResponse"
       },
+      "UnsubscribeResult": {
+        "properties": {
+          "product_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "product_title"
+        ],
+        "title": "UnsubscribeResult"
+      },
       "UserCreate": {
         "properties": {
           "email": {
@@ -2354,6 +2498,15 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "email_verified": {
+            "type": "boolean",
+            "title": "Email Verified"
+          },
+          "email_alerts_available": {
+            "type": "boolean",
+            "title": "Email Alerts Available",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -2361,7 +2514,9 @@
           "id",
           "email",
           "role",
-          "created_at"
+          "created_at",
+          "email_verified",
+          "email_alerts_available"
         ],
         "title": "UserRead"
       },
@@ -2398,6 +2553,21 @@
         ],
         "title": "ValidationError"
       },
+      "VerifyEmail": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "VerifyEmail"
+      },
       "WatchCreate": {
         "properties": {
           "product_id": {
@@ -2422,6 +2592,11 @@
           "notify_on_restock": {
             "type": "boolean",
             "title": "Notify On Restock",
+            "default": false
+          },
+          "notify_by_email": {
+            "type": "boolean",
+            "title": "Notify By Email",
             "default": false
           },
           "webhook_url": {
@@ -2575,6 +2750,10 @@
             "type": "boolean",
             "title": "Notify On Restock"
           },
+          "notify_by_email": {
+            "type": "boolean",
+            "title": "Notify By Email"
+          },
           "webhook_url": {
             "anyOf": [
               {
@@ -2607,6 +2786,7 @@
           "product",
           "target_price",
           "notify_on_restock",
+          "notify_by_email",
           "webhook_url",
           "active",
           "price_alert_active",
@@ -2677,6 +2857,10 @@
             "type": "boolean",
             "title": "Notify On Restock"
           },
+          "notify_by_email": {
+            "type": "boolean",
+            "title": "Notify By Email"
+          },
           "webhook_url": {
             "anyOf": [
               {
@@ -2727,6 +2911,7 @@
           "product",
           "target_price",
           "notify_on_restock",
+          "notify_by_email",
           "webhook_url",
           "active",
           "price_alert_active",
@@ -2764,6 +2949,17 @@
               }
             ],
             "title": "Notify On Restock"
+          },
+          "notify_by_email": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notify By Email"
           },
           "webhook_url": {
             "anyOf": [

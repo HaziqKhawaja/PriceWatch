@@ -36,6 +36,7 @@ class WatchCreate(BaseModel):
     product_id: int
     target_price: TargetPrice | None = None
     notify_on_restock: bool = False
+    notify_by_email: bool = False
     webhook_url: WebhookUrl | None = None
 
 
@@ -43,6 +44,7 @@ class WatchUpdate(BaseModel):
     # Omitted fields are untouched; explicit null clears target_price / webhook_url.
     target_price: TargetPrice | None = None
     notify_on_restock: bool | None = None
+    notify_by_email: bool | None = None
     webhook_url: WebhookUrl | None = None
     active: bool | None = None
 
@@ -55,6 +57,7 @@ class WatchRead(BaseModel):
     product: WatchProduct
     target_price: Money | None
     notify_on_restock: bool
+    notify_by_email: bool
     webhook_url: str | None
     active: bool
     price_alert_active: bool

@@ -5,7 +5,17 @@ import type { ReactNode } from "react";
 import { ApiRequestError } from "@/api/request";
 import { createTestQueryClient } from "@/test/utils";
 import { server } from "@/test/server";
-import { fetchMe, meQueryKey, useLogin, useLogout, useMe, useRegister } from "./auth";
+import {
+  fetchMe,
+  meQueryKey,
+  useLogin,
+  useLogout,
+  useMe,
+  useRegister,
+  useSendVerificationEmail,
+  useUnsubscribe,
+  useVerifyEmail,
+} from "./auth";
 
 const user = { id: 1, email: "a@b.c" };
 
@@ -192,5 +202,110 @@ describe("useLogout", () => {
     await act(() => result.current.mutateAsync().catch(() => undefined));
     expect(queryClient.getQueryData(meQueryKey)).toBeNull();
     expect(queryClient.getQueryData(["watches"])).toBeUndefined();
+  });
+});
+
+describe("useSendVerificationEmail", () => {
+  it("posts with the CSRF header and resolves on 204", async () => {
+    document.cookie = "pw_csrf=tok; path=/";
+    let csrf: string | null = null;
+    server.use(
+      http.post("*/api/v1/auth/verify-email/send", ({ request }) => {
+        csrf = request.headers.get("x-csrf-token");
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useSendVerificationEmail(), { wrapper });
+    await act(() => result.current.mutateAsync());
+    expect(csrf).toBe("tok");
+    document.cookie = "pw_csrf=; max-age=0; path=/";
+  });
+
+  it.each([409, 429, 502, 503])("surfaces the server detail on %i", async (status) => {
+    server.use(
+      http.post("*/api/v1/auth/verify-email/send", () =>
+        HttpResponse.json({ detail: `detail ${status}` }, { status }),
+      ),
+    );
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useSendVerificationEmail(), { wrapper });
+    const error = await act(() => result.current.mutateAsync().catch((e: unknown) => e));
+    expect(error).toMatchObject({ status, message: `detail ${status}` });
+  });
+});
+
+describe("useVerifyEmail", () => {
+  it("posts the token and invalidates me on success", async () => {
+    let body: unknown;
+    server.use(
+      http.post("*/api/v1/auth/verify-email", async ({ request }) => {
+        body = await request.json();
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { queryClient, wrapper } = setup();
+    queryClient.setQueryData(meQueryKey, user);
+    const { result } = renderHook(() => useVerifyEmail(), { wrapper });
+    await act(() => result.current.mutateAsync("abc"));
+    expect(body).toEqual({ token: "abc" });
+    expect(queryClient.getQueryState(meQueryKey)?.isInvalidated).toBe(true);
+  });
+
+  it("rejects with the detail on 400 and leaves me alone", async () => {
+    server.use(
+      http.post("*/api/v1/auth/verify-email", () =>
+        HttpResponse.json(
+          { detail: "This verification link is invalid or has expired." },
+          { status: 400 },
+        ),
+      ),
+    );
+    const { queryClient, wrapper } = setup();
+    queryClient.setQueryData(meQueryKey, user);
+    const { result } = renderHook(() => useVerifyEmail(), { wrapper });
+    const error = await act(() =>
+      result.current.mutateAsync("bad").catch((e: unknown) => e),
+    );
+    expect(error).toMatchObject({
+      status: 400,
+      message: "This verification link is invalid or has expired.",
+    });
+    expect(queryClient.getQueryState(meQueryKey)?.isInvalidated).toBe(false);
+  });
+});
+
+describe("useUnsubscribe", () => {
+  it("posts the token as a query param and returns the product title", async () => {
+    let token: string | null = null;
+    server.use(
+      http.post("*/api/v1/email/unsubscribe", ({ request }) => {
+        token = new URL(request.url).searchParams.get("token");
+        return HttpResponse.json({ product_title: "Kettle" });
+      }),
+    );
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useUnsubscribe(), { wrapper });
+    await expect(act(() => result.current.mutateAsync("tk"))).resolves.toEqual({
+      product_title: "Kettle",
+    });
+    expect(token).toBe("tk");
+  });
+
+  it("rejects on 400", async () => {
+    server.use(
+      http.post("*/api/v1/email/unsubscribe", () =>
+        HttpResponse.json(
+          { detail: "This unsubscribe link is invalid." },
+          { status: 400 },
+        ),
+      ),
+    );
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useUnsubscribe(), { wrapper });
+    const error = await act(() =>
+      result.current.mutateAsync("x").catch((e: unknown) => e),
+    );
+    expect(error).toMatchObject({ status: 400 });
   });
 });

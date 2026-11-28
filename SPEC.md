@@ -21,6 +21,7 @@ PriceWatch is a REST API that tracks price and stock of products across retailer
 15. [Future Work & Open Questions](#15-future-work--open-questions)
 16. [Real Retailer Scraping (v2)](#16-real-retailer-scraping-v2)
 17. [Production Deployment](#17-production-deployment)
+18. [Email Alerts](#18-email-alerts)
 
 ---
 
@@ -895,7 +896,7 @@ Out of scope for v1 (see non-goals), candidates for later:
 
 - **Real retailer adapters:** now specified in [section 16](#16-real-retailer-scraping-v2). Proxy and anti-bot evasion stay out of scope permanently.
 - **Multi-currency:** add a currency column to snapshots and conversion rates. Currency is per product (USD or CAD) with no conversion.
-- **Email alerts:** an additional notification channel beside DB records and webhooks.
+- **Email alerts:** now specified in [section 18](#18-email-alerts).
 - **Frontend dashboard:** charts over `/trends`; v1 is API only.
 - **Per-product scrape intervals:** replace the single global interval with adaptive or per-product scheduling.
 - **Celery (or similar) workers:** only if scale outgrows the in-process APScheduler; note that multiple API replicas would run duplicate jobs, which needs a single scheduler instance or a lock.
@@ -1284,3 +1285,121 @@ Covers: one-time setup (create the Neon project and copy the direct connection s
 **D2 — First deploy (live).**
 - The user creates the Neon project and runs `fly auth login` and `vercel login`. Then, following `docs/deploy.md`: create the app, set secrets, deploy the backend, create the Vercel project, deploy the frontend.
 - The 17.7 smoke test passes on the live URLs. `docs/deploy.md` is corrected for anything that differed in practice.
+
+---
+
+## 18. Email Alerts
+
+### 18.1 Goals and decisions
+
+- Email is a third alert channel, alongside the notification record and the webhook. It goes **only to the account's email address**, and only after that address has been **verified**. Registration is open on the public deploy, so without a check anyone could sign up with a stranger's address and send them alerts.
+- **Opt-in per watch.** A new `notify_by_email` flag on each watch, off by default, sits next to `notify_on_restock` and `webhook_url`.
+- **Sent immediately.** One email per notification, sent right after the scrape commits, the same way webhooks are. There are no digests and no retries.
+- **Generic SMTP** through the standard library's `smtplib`. It works with any provider (Resend, Postmark, SES, Mailgun, Gmail) and needs no new dependency. Local compose catches all mail in **Mailpit**.
+- Email is **optional for the server.** When `SMTP_HOST` is empty, email is disabled: the switch is shown but disabled in the UI, and no mail is sent.
+- Logging in does **not** require a verified address.
+
+### 18.2 Data model (migration `0005`)
+
+| Table | Column | Type | Notes |
+|---|---|---|---|
+| users | email_verified_at | timestamptz | NULL = unverified. Existing users (including the seeded admin) start unverified. |
+| watches | notify_by_email | boolean | NOT NULL, default false |
+| notifications | email_status | text | NULL, CHECK `IN ('sent', 'failed', 'skipped')`. NULL means the watch did not ask for email. |
+| notifications | email_error | text | NULL. A reason for `failed` or `skipped`, truncated to 500 characters. |
+
+The existing `delivered`/`delivery_error` columns stay webhook-only.
+
+### 18.3 Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SMTP_HOST` | empty | SMTP server. Empty disables email. |
+| `SMTP_PORT` | `587` | |
+| `SMTP_USERNAME` | empty | Login is skipped when empty. |
+| `SMTP_PASSWORD` | empty | Secret. Never logged. |
+| `SMTP_SECURITY` | `starttls` | `starttls`, `ssl` (implicit TLS, usually port 465) or `none` (local Mailpit only). |
+| `SMTP_FROM` | `PriceWatch <alerts@localhost>` | The From header, e.g. `PriceWatch <alerts@yourdomain.com>`. Its domain must be verified with the provider. |
+| `SMTP_TIMEOUT_SECONDS` | `10` | Timeout for connecting and for each command. |
+| `APP_BASE_URL` | `http://localhost:5173` | Public origin of the web app, used to build links in emails. No trailing slash. |
+
+Settings expose an `email_enabled` property (true when `SMTP_HOST` is non-empty).
+
+**Production validation** (added to 17.2) applies only when `SMTP_HOST` is set:
+- `SMTP_SECURITY` must not be `none`.
+- `APP_BASE_URL` must be `https://` and not localhost.
+- `SMTP_FROM` must not be the default.
+
+Compose: a `mailpit` service (`axllent/mailpit`, pinned version) with SMTP on 1025 and its web UI on http://localhost:8025. The `api` service sets `SMTP_HOST=mailpit`, `SMTP_PORT=1025`, `SMTP_SECURITY=none` and `APP_BASE_URL=http://localhost:5173`. Tests run with email disabled unless a test enables it, and never open a real socket.
+
+### 18.4 Signed tokens
+
+Verification and unsubscribe links carry JWTs signed with `JWT_SECRET` (HS256). Each has an `aud` claim, so it can never pass as a session token: `decode_access_token` passes no audience, and PyJWT rejects any token that has one. A test asserts this.
+
+| Purpose | `aud` | Claims | Lifetime |
+|---|---|---|---|
+| Verify email | `pricewatch:verify-email` | `sub` = user id, `email` = the address being verified | 24 hours |
+| Unsubscribe | `pricewatch:unsubscribe` | `sub` = watch id | No expiry |
+
+A verify token is valid only while `email` still matches the user's current address. Verifying an address that is already verified succeeds and changes nothing.
+
+### 18.5 API changes
+
+- `UserRead` (`/auth/me`, register) gains `email_verified: bool` and `email_alerts_available: bool`. The second mirrors `settings.email_enabled`, so the UI can disable the switch.
+- `WatchCreate`, `WatchUpdate` and `WatchRead` gain `notify_by_email` (create default `false`; update: omitted means untouched). Turning it on while unverified is allowed, and those alerts are recorded as `skipped`.
+- `NotificationRead` gains `email_status` and `email_error`.
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| POST | `/auth/verify-email/send` | user (CSRF) | Sends a verification link to the user's address. `204` when sent. `409` "Email already verified". `503` "Email is not configured on this server". `429` after 3 sends per user per hour (in memory, like 17.3): "Too many verification emails. Try again in N minutes.", with `Retry-After`. `502` "Could not send the verification email. Try again later." when SMTP fails. |
+| POST | `/auth/verify-email` | public | Body `{"token": "..."}`. `204` when verified. `400` "This verification link is invalid or has expired." |
+| POST | `/email/unsubscribe?token=...` | public | Turns off `notify_by_email` on the token's watch. `200 {"product_title": str}`, or `{"product_title": null}` when the watch no longer exists. `400` for a bad token. It accepts and ignores an RFC 8058 form body (`List-Unsubscribe=One-Click`), so one-click unsubscribe from mail clients works. Needs no auth and no CSRF: the token is the credential. |
+
+**Register** also sends the verification email automatically when email is enabled. This is best-effort: a failure is logged and does not fail the registration, and the send counts toward the hourly limit.
+
+### 18.6 Sending (`app/services/mailer.py`, `app/services/email_alerts.py`)
+
+- `mailer.send_email(to, subject, text, html, headers=None)` builds a multipart/alternative `EmailMessage` and sends it over one SMTP connection, using `SMTP_SECURITY` and logging in if credentials are set. Any `smtplib`/`OSError` failure becomes `MailError`. CR and LF are removed from the subject, which is capped at 200 characters. It raises `MailError("Email is not configured")` when email is disabled.
+- `email_alerts.deliver_email_notifications(db, notification_ids)` runs in `scrape_runs` **after** webhook delivery, in its own `try`. A failure there never fails the scrape or affects the webhook result. For each notification whose watch has `notify_by_email`:
+  - email disabled → `skipped`, "Email is not configured"
+  - user unverified → `skipped`, "Email address not verified"
+  - sent → `sent`, error cleared
+  - `MailError` → `failed` with the error text, truncated
+  Results are committed once at the end, as webhooks do.
+- **Email content** (plain text plus simple inline-styled HTML; all user and retailer text is HTML-escaped):
+  - Subject: `Price drop: <title> is now <price>` or `Back in stock: <title>`, using the product's currency format.
+  - Body: the notification message, the target price for price drops, a "View on PriceWatch" link (`{APP_BASE_URL}/products/{id}`), the retailer link (product URL), and a footer: "You're getting this because email alerts are on for this watch. Turn them off: {APP_BASE_URL}/unsubscribe?token=…".
+  - Headers: `List-Unsubscribe: <{APP_BASE_URL}/api/v1/email/unsubscribe?token=…>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`. Vercel and the Vite dev proxy both forward `/api` to the API.
+- **Verification email:** subject "Verify your email for PriceWatch", with a link to `{APP_BASE_URL}/verify-email?token=…` that expires in 24 hours.
+
+### 18.7 Frontend
+
+- **Edit Watch sheet:** an "Email alerts" switch (`notify_by_email`) below Restock alerts. The help text depends on state:
+  - Email unavailable: the switch is disabled, with "Email isn't set up on this server."
+  - Verified: "Email me at <address>."
+  - Unverified: "Verify your email to receive these." plus a "Send verification email" link-button. The switch still works.
+  - After sending: toast "Verification email sent to <address>". Errors use the server's `detail`.
+- **User menu:** when email is available and the address is unverified, an "Email not verified" label and a "Send verification email" item.
+- **`/verify-email?token=`** is a public route, outside both RequireAuth and RedirectIfAuthed. It POSTs once on mount and shows "Verifying…", then either "Email verified" (and invalidates `["me"]`) or the error with a hint to send a new link from the account menu. It links to the watchlist, which goes to login if signed out.
+- **`/unsubscribe?token=`** is public. It shows "Stop email alerts for this product?" with a confirm button. It does not act on load, because mail scanners prefetch links. Then it shows "Email alerts are off for <title>" or the error.
+- **Inbox row:** an email status next to the webhook status. `sent` shows "Emailed", `failed` shows "Email failed", `skipped` shows "Email skipped", and the last two put `email_error` in a tooltip.
+- Types are regenerated with `make fe-types`.
+
+### 18.8 Testing
+
+- Unit: the mailer with a fake `smtplib.SMTP`/`SMTP_SSL` (security modes, login, error wrapping, subject sanitizing); email content (escaping, CAD formatting, unsubscribe headers); `deliver_email_notifications` for every status; tokens (expiry, wrong `aud`, email mismatch, a verify token rejected as an access token); settings validation; migration up and down.
+- API: verify-email send (204, 409, 503, 429, 502) and confirm (204, 400, idempotent); auto-send on register (and a failure that doesn't break registration); unsubscribe (200, gone watch, 400, form body); watch `notify_by_email` create, update and read; notification fields.
+- Frontend: the sheet's switch states and verification send; the user menu item; both new pages (success, error, no auto-action on unsubscribe); inbox email statuses.
+- Coverage stays at or above 85%.
+- Live: on the compose stack, register, verify through the link caught in Mailpit, enable email on a watch, force a price drop on a mock retailer, and confirm the alert email and a working unsubscribe link in Mailpit.
+
+### 18.9 Known limitations
+
+- No retries: a failed send stays `failed`.
+- One SMTP connection per email. That's fine at this scale, and sending runs in the scheduler thread.
+- Deliverability (SPF and DKIM) depends on the provider and on verifying the `SMTP_FROM` domain with it. `docs/deploy.md` covers setup.
+- There is no way to change the account email, so verify tokens are bound to an address that never changes.
+
+### 18.10 Milestone
+
+**E1 — Email alerts.** Everything above, plus updates to `.env.example`, the README (feature list, configuration table, removing "no email alerts" from the limitations), `docs/deploy.md` (SMTP secrets and setting `APP_BASE_URL` to the Vercel URL) and FRONTEND_SPEC 7.5/7.6. Done when tests and lint pass for backend and frontend and the 18.8 live check passes.

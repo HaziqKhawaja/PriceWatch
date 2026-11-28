@@ -87,3 +87,33 @@ export function useLogout() {
     },
   });
 }
+
+/** POST /auth/verify-email/send. Errors carry the server's `detail` (409, 429, 502, 503). */
+export function useSendVerificationEmail() {
+  return useMutation<void, ApiRequestError, void>({
+    mutationFn: async () => {
+      await unwrap(api.POST("/api/v1/auth/verify-email/send"));
+    },
+  });
+}
+
+/** POST /auth/verify-email (public). Refreshes ["me"] so the verified flag updates. */
+export function useVerifyEmail() {
+  const queryClient = useQueryClient();
+  return useMutation<void, ApiRequestError, string>({
+    mutationFn: async (token) => {
+      await unwrap(api.POST("/api/v1/auth/verify-email", { body: { token } }));
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: meQueryKey }),
+  });
+}
+
+export type UnsubscribeResult = components["schemas"]["UnsubscribeResult"];
+
+/** POST /email/unsubscribe?token= (public). Turns off email alerts for the token's watch. */
+export function useUnsubscribe() {
+  return useMutation<UnsubscribeResult, ApiRequestError, string>({
+    mutationFn: (token) =>
+      unwrap(api.POST("/api/v1/email/unsubscribe", { params: { query: { token } } })),
+  });
+}

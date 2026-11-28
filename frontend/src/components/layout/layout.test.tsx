@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Route, Routes, useLocation } from "react-router";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyNotificationsHandler } from "@/components/notifications/fixtures";
 import { server } from "@/test/server";
@@ -12,11 +13,15 @@ import { Sidebar } from "./Sidebar";
 import { ThemeToggle } from "./ThemeToggle";
 import { UserMenu } from "./UserMenu";
 
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
 const user = {
   id: 1,
   email: "ada@example.com",
   role: "user",
   created_at: "2026-01-01T00:00:00Z",
+  email_verified: true,
+  email_alerts_available: true,
 };
 
 function mockMe() {
@@ -162,5 +167,67 @@ describe("UserMenu", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: "Log out" }));
     expect(await screen.findByTestId("where")).toHaveTextContent("/login");
     expect(called()).toBe(true);
+  });
+});
+
+describe("UserMenu email verification", () => {
+  function serveUser(over: Partial<typeof user>) {
+    server.use(
+      http.get("*/api/v1/auth/me", () => HttpResponse.json({ ...user, ...over })),
+    );
+  }
+  async function openMenu() {
+    renderWithProviders(<UserMenu />);
+    await screen.findByText("A");
+    await userEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  }
+
+  it("shows a label and send item when unverified, and sends the email", async () => {
+    serveUser({ email_verified: false });
+    let sent = 0;
+    server.use(
+      http.post("*/api/v1/auth/verify-email/send", () => {
+        sent += 1;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    await openMenu();
+    expect(await screen.findByText("Email not verified")).toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Send verification email" }),
+    );
+    await waitFor(() => expect(sent).toBe(1));
+    expect(toast.success).toHaveBeenCalledWith(
+      "Verification email sent to ada@example.com",
+    );
+  });
+
+  it("toasts the server detail when sending fails", async () => {
+    serveUser({ email_verified: false });
+    server.use(
+      http.post("*/api/v1/auth/verify-email/send", () =>
+        HttpResponse.json({ detail: "Too many verification emails." }, { status: 429 }),
+      ),
+    );
+    await openMenu();
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Send verification email" }),
+    );
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Too many verification emails."),
+    );
+  });
+
+  it.each([
+    ["verified", { email_verified: true }],
+    ["email unavailable", { email_verified: false, email_alerts_available: false }],
+  ])("hides the verification UI when %s", async (_name, over) => {
+    serveUser(over);
+    await openMenu();
+    await screen.findByText("ada@example.com");
+    expect(screen.queryByText("Email not verified")).toBeNull();
+    expect(
+      screen.queryByRole("menuitem", { name: "Send verification email" }),
+    ).toBeNull();
   });
 });

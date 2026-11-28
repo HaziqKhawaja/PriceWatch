@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.routes import admin, auth, history, notifications, products, watches
+from app.api.routes import admin, auth, email, history, notifications, products, watches
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(auth.router)
@@ -9,3 +9,4 @@ api_router.include_router(products.router)
 api_router.include_router(history.router)
 api_router.include_router(watches.router)
 api_router.include_router(notifications.router)
+api_router.include_router(email.router)

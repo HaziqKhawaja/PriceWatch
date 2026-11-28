@@ -23,6 +23,8 @@ _COLUMNS = (
     Notification.created_at,
     Notification.delivered,
     Notification.delivery_error,
+    Notification.email_status,
+    Notification.email_error,
     Notification.read_at,
 )
 

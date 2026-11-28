@@ -23,6 +23,7 @@ export const watchFormSchema = z.object({
       INVALID_PRICE_MESSAGE,
     ),
   notify_on_restock: z.boolean(),
+  notify_by_email: z.boolean(),
   webhook_url: z
     .string()
     .trim()
@@ -36,6 +37,7 @@ export function defaultValues(watch: Watch | null): WatchFormValues {
   return {
     target_price: watch?.target_price ?? "",
     notify_on_restock: watch?.notify_on_restock ?? false,
+    notify_by_email: watch?.notify_by_email ?? false,
     webhook_url: watch?.webhook_url ?? "",
     active: watch?.active ?? true,
   };
@@ -56,6 +58,9 @@ export function buildPatch(values: WatchFormValues, watch: Watch): WatchUpdate {
   if (values.notify_on_restock !== watch.notify_on_restock) {
     patch.notify_on_restock = values.notify_on_restock;
   }
+  if (values.notify_by_email !== watch.notify_by_email) {
+    patch.notify_by_email = values.notify_by_email;
+  }
   const webhook = values.webhook_url.trim();
   if (webhook !== (watch.webhook_url ?? "")) {
     patch.webhook_url = webhook === "" ? null : webhook;
@@ -69,6 +74,7 @@ export function buildCreateBody(values: WatchFormValues, productId: number): Wat
   const body: WatchCreate = {
     product_id: productId,
     notify_on_restock: values.notify_on_restock,
+    notify_by_email: values.notify_by_email,
   };
   const price = normPrice(values.target_price);
   if (price !== "") body.target_price = price;
@@ -83,6 +89,7 @@ export function isDirty(values: WatchFormValues, watch: Watch | null): boolean {
   return (
     normPrice(values.target_price) !== normPrice(base.target_price) ||
     values.notify_on_restock !== base.notify_on_restock ||
+    values.notify_by_email !== base.notify_by_email ||
     values.webhook_url.trim() !== base.webhook_url ||
     (watch !== null && values.active !== base.active)
   );

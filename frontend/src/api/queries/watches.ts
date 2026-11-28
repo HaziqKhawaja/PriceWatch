@@ -60,7 +60,7 @@ export interface UpdateWatchVars {
 type Snapshot = Array<[QueryKey, WatchSummaryPage | undefined]>;
 
 /**
- * PATCH /watches/{id}. Optimistically applies `active`, `notify_on_restock` and
+ * PATCH /watches/{id}. Optimistically applies `active`, `notify_on_restock`, `notify_by_email` and
  * `target_price` to cached summary rows, rolls back on error, refetches after.
  */
 export function useUpdateWatch() {
@@ -83,6 +83,8 @@ export function useUpdateWatch() {
         optimistic.active = patch.active;
       if (patch.notify_on_restock !== undefined && patch.notify_on_restock !== null)
         optimistic.notify_on_restock = patch.notify_on_restock;
+      if (patch.notify_by_email !== undefined && patch.notify_by_email !== null)
+        optimistic.notify_by_email = patch.notify_by_email;
       if (patch.target_price !== undefined)
         optimistic.target_price =
           patch.target_price === null ? null : String(patch.target_price);
@@ -122,9 +124,10 @@ export function useDeleteWatch() {
  */
 export type WatchCreate = Omit<
   components["schemas"]["WatchCreate"],
-  "notify_on_restock"
+  "notify_on_restock" | "notify_by_email"
 > & {
   notify_on_restock?: boolean;
+  notify_by_email?: boolean;
 };
 
 /** The user's watch for a product, from useAllWatches data (undefined while loading, null if none). */
@@ -142,7 +145,9 @@ export function useCreateWatch() {
   return useMutation<Watch, ApiRequestError, WatchCreate>({
     mutationFn: (body) =>
       unwrap(
-        api.POST("/api/v1/watches", { body: { notify_on_restock: false, ...body } }),
+        api.POST("/api/v1/watches", {
+          body: { notify_on_restock: false, notify_by_email: false, ...body },
+        }),
       ),
     onSettled: () => queryClient.invalidateQueries({ queryKey: watchKeys.all }),
   });

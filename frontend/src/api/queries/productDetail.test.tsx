@@ -132,7 +132,11 @@ describe("useCreateWatch", () => {
     server.use(
       http.post("*/api/v1/watches", async ({ request }) => {
         calls += 1;
-        expect(await request.json()).toEqual({ product_id: 4, notify_on_restock: false });
+        expect(await request.json()).toEqual({
+          product_id: 4,
+          notify_on_restock: false,
+          notify_by_email: false,
+        });
         return calls === 1
           ? HttpResponse.json({ id: 9, product_id: 4 }, { status: 201 })
           : HttpResponse.json(

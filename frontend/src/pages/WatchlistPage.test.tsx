@@ -43,6 +43,7 @@ function watch(
     },
     target_price: "35.00",
     notify_on_restock: false,
+    notify_by_email: false,
     webhook_url: null,
     active: true,
     price_alert_active: false,

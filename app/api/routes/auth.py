@@ -1,3 +1,5 @@
+import logging
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -6,7 +8,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentUser, DbSession, verify_csrf
 from app.config import get_settings
-from app.schemas.auth import Token, UserCreate, UserRead
+from app.models import User
+from app.schemas.auth import Token, UserCreate, UserRead, VerifyEmail
 from app.services.auth import (
     ACCESS_COOKIE,
     authenticate,
@@ -21,7 +24,13 @@ from app.services.auth_limits import (
     login_ip_attempts,
     register_ip_attempts,
     too_many,
+    verify_email_sends,
 )
+from app.services.email_alerts import send_verification_email
+from app.services.mailer import MailError
+from app.services.tokens import InvalidToken, read_verify_token
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -45,10 +54,18 @@ def register(payload: UserCreate, db: DbSession, request: Request):
     if get_user_by_email(db, payload.email) is not None:
         raise conflict
     try:
-        return create_user(db, payload.email, payload.password, role="user")
+        user = create_user(db, payload.email, payload.password, role="user")
     except IntegrityError:
         db.rollback()
         raise conflict from None
+    if get_settings().email_enabled:
+        # Best-effort: a mail failure never fails sign-up, but the send counts toward the limit.
+        verify_email_sends.hit(str(user.id))
+        try:
+            send_verification_email(user)
+        except Exception:
+            logger.exception("Could not send verification email to user %s", user.id)
+    return user
 
 
 @router.post("/login", response_model=Token)
@@ -94,3 +111,47 @@ def logout(request: Request) -> Response:
 @router.get("/me", response_model=UserRead)
 def me(user: CurrentUser):
     return user
+
+
+@router.post("/verify-email/send", status_code=status.HTTP_204_NO_CONTENT)
+def send_verification(user: CurrentUser) -> Response:
+    if user.email_verified:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already verified")
+    if not get_settings().email_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email is not configured on this server",
+        )
+    key = str(user.id)
+    wait = verify_email_sends.retry_after(key)
+    if wait is not None:
+        raise too_many("verification email", wait)
+    verify_email_sends.hit(key)
+    try:
+        send_verification_email(user)
+    except MailError:
+        logger.exception("Could not send verification email to user %s", user.id)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not send the verification email. Try again later.",
+        ) from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/verify-email", status_code=status.HTTP_204_NO_CONTENT)
+def verify_email(payload: VerifyEmail, db: DbSession) -> Response:
+    invalid = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="This verification link is invalid or has expired.",
+    )
+    try:
+        user_id, email = read_verify_token(payload.token)
+    except InvalidToken:
+        raise invalid from None
+    user = db.get(User, user_id)
+    if user is None or user.email != email:
+        raise invalid
+    if user.email_verified_at is None:
+        user.email_verified_at = datetime.now(UTC)
+        db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

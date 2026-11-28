@@ -72,6 +72,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/verify-email/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Verification */
+        post: operations["send_verification_api_v1_auth_verify_email_send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/verify-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify Email */
+        post: operations["verify_email_api_v1_auth_verify_email_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/retailers": {
         parameters: {
             query?: never;
@@ -315,6 +349,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/email/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unsubscribe */
+        post: operations["unsubscribe_api_v1_email_unsubscribe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -389,6 +440,10 @@ export interface components {
             delivered: boolean;
             /** Delivery Error */
             delivery_error: string | null;
+            /** Email Status */
+            email_status: ("sent" | "failed" | "skipped") | null;
+            /** Email Error */
+            email_error: string | null;
             /** Read At */
             read_at: string | null;
         };
@@ -683,6 +738,11 @@ export interface components {
             series: components["schemas"]["TrendPoint"][];
             stats: components["schemas"]["TrendStats"];
         };
+        /** UnsubscribeResult */
+        UnsubscribeResult: {
+            /** Product Title */
+            product_title: string | null;
+        };
         /** UserCreate */
         UserCreate: {
             /**
@@ -706,6 +766,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Email Verified */
+            email_verified: boolean;
+            /** Email Alerts Available */
+            readonly email_alerts_available: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -715,6 +779,11 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** VerifyEmail */
+        VerifyEmail: {
+            /** Token */
+            token: string;
         };
         /** WatchCreate */
         WatchCreate: {
@@ -727,6 +796,11 @@ export interface components {
              * @default false
              */
             notify_on_restock: boolean;
+            /**
+             * Notify By Email
+             * @default false
+             */
+            notify_by_email: boolean;
             /** Webhook Url */
             webhook_url?: string | null;
         };
@@ -770,6 +844,8 @@ export interface components {
             target_price: string | null;
             /** Notify On Restock */
             notify_on_restock: boolean;
+            /** Notify By Email */
+            notify_by_email: boolean;
             /** Webhook Url */
             webhook_url: string | null;
             /** Active */
@@ -804,6 +880,8 @@ export interface components {
             target_price: string | null;
             /** Notify On Restock */
             notify_on_restock: boolean;
+            /** Notify By Email */
+            notify_by_email: boolean;
             /** Webhook Url */
             webhook_url: string | null;
             /** Active */
@@ -826,6 +904,8 @@ export interface components {
             target_price?: number | string | null;
             /** Notify On Restock */
             notify_on_restock?: boolean | null;
+            /** Notify By Email */
+            notify_by_email?: boolean | null;
             /** Webhook Url */
             webhook_url?: string | null;
             /** Active */
@@ -968,6 +1048,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserRead"];
+                };
+            };
+        };
+    };
+    send_verification_api_v1_auth_verify_email_send_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    verify_email_api_v1_auth_verify_email_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyEmail"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1558,6 +1687,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotificationRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unsubscribe_api_v1_email_unsubscribe_post: {
+        parameters: {
+            query: {
+                token: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnsubscribeResult"];
                 };
             };
             /** @description Validation Error */

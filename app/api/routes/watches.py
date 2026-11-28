@@ -119,7 +119,7 @@ def create_watch(payload: WatchCreate, db: DbSession, user: CurrentUser):
 def update_watch(watch_id: int, payload: WatchUpdate, db: DbSession, user: CurrentUser):
     watch = _get_owned(db, user, watch_id)
     data = payload.model_dump(exclude_unset=True)
-    for field in ("notify_on_restock", "active"):
+    for field in ("notify_on_restock", "notify_by_email", "active"):
         if field in data and data[field] is None:
             raise HTTPException(
                 status_code=422,

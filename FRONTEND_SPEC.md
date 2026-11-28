@@ -321,6 +321,8 @@ FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"l
 | `/` | WatchlistPage | Authenticated |
 | `/products/:productId` | ProductPage | Authenticated |
 | `/notifications` | NotificationsPage | Authenticated |
+| `/verify-email?token=` | VerifyEmailPage | Public (outside `RequireAuth` and `RedirectIfAuthed`) |
+| `/unsubscribe?token=` | UnsubscribePage | Public (same) |
 | `*` | NotFoundPage | Any |
 
 - `<RequireAuth>` waits for `["me"]`. While it loads, show a full-page spinner. On 401, redirect to `/login?next=…`.
@@ -451,9 +453,15 @@ A right-hand sheet (full-screen on mobile) opened from the watchlist row menu or
 |---|---|---|
 | Target price | Currency input, `$` prefix | Optional; > 0; ≤ 2 decimals. Clearing it sends `null` |
 | Restock alerts | Switch | `notify_on_restock` |
+| Email alerts | Switch | `notify_by_email`. Disabled when `email_alerts_available` is false |
 | Webhook URL | Text input, with help text "We'll POST alerts to this URL" | Optional; absolute http(s). Clearing it sends `null` |
 | Active | Switch, labeled "Paused" when off | `active` |
 
+- **Email alerts help text** (linked to the switch with `aria-describedby`) depends on `GET /auth/me`:
+  - `email_alerts_available` false: "Email isn't set up on this server." and the switch is disabled.
+  - Verified: "Email me at \<address\>."
+  - Unverified: "Verify your email to receive these." plus an inline "Send verification email" button. The switch still works, and alerts sent before verification are recorded as skipped.
+  - The button calls `POST /auth/verify-email/send`. Success toasts "Verification email sent to \<address\>"; errors toast the server's `detail` (409, 429, 502, 503).
 - **Save** sends `PATCH /watches/{id}` with **only changed fields**. Cleared fields are sent as explicit `null`, matching the API's "omitted = untouched, null = clear" semantics.
 - **Webhook errors:** a 422 on `webhook_url` (including the backend's SSRF rejections for private or disallowed hosts) shows the API message inline on that field.
 - **Delete watch:** a destructive button at the bottom with a confirm dialog ("Stop watching \<title\>? Your alert history for this product will be removed."). It calls `DELETE /watches/{id}`, then closes the sheet and navigates to `/` when opened from the product page.
@@ -476,9 +484,24 @@ The same form, in create mode, backs **Watch this product** (`POST /watches`). A
   - The message, with the price in bold, and the product title linking to the product page.
   - The created time (relative, with the absolute time in a tooltip).
   - **Webhook delivery status** (only when the watch had a webhook): "Delivered" or "Webhook failed" with `delivery_error` in a tooltip.
+  - **Email status** (only when the watch asked for email, `email_status` not null), next to the webhook status: `sent` shows "Emailed", `failed` shows "Email failed" and `skipped` shows "Email skipped". The last two show `email_error` in a tooltip.
   - Unread rows have a dot marker and a "Mark read" button. Read rows are dimmed.
 - Mark read is optimistic, with rollback if it fails.
 - Empty states: "No unread alerts" or "No alerts yet — we'll let you know when a price drops below your target or an item comes back in stock."
+
+### 7.7 Verify email (`/verify-email?token=`)
+
+- Public, centered card like Login. On mount it sends `POST /auth/verify-email` with the token exactly once (a ref guards React StrictMode's double effect).
+- States: "Verifying…", then "Email verified" (and `["me"]` is invalidated so the verified flag refreshes), or the server's error with a hint to choose "Send verification email" from the account menu for a new link.
+- A missing token shows "This verification link is invalid or has expired." without calling the API.
+- Always links to the watchlist, which redirects to login when signed out.
+- The account menu shows "Email not verified" and a "Send verification email" item when email is available and the address is unverified.
+
+### 7.8 Unsubscribe (`/unsubscribe?token=`)
+
+- Public. It shows "Stop email alerts for this product?" with a confirm button and does **nothing on load**, because mail scanners prefetch links.
+- Confirming calls `POST /email/unsubscribe?token=…`, then shows "Email alerts are off for \<title\>" ("Email alerts are off" when the watch is gone), or the server's error with a "Try again" button.
+- A missing token shows "This unsubscribe link is invalid." with no button and no API call.
 
 ## 8. Design System
 

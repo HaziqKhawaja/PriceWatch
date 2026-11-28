@@ -19,6 +19,10 @@ const lazyPage = {
     import("@/pages/ProductPage").then((m) => ({ Component: m.ProductPage })),
   notifications: () =>
     import("@/pages/NotificationsPage").then((m) => ({ Component: m.NotificationsPage })),
+  verifyEmail: () =>
+    import("@/pages/VerifyEmailPage").then((m) => ({ Component: m.VerifyEmailPage })),
+  unsubscribe: () =>
+    import("@/pages/UnsubscribePage").then((m) => ({ Component: m.UnsubscribePage })),
   notFound: () =>
     import("@/pages/NotFoundPage").then((m) => ({ Component: m.NotFoundPage })),
 };
@@ -53,6 +57,9 @@ export const routes: RouteObject[] = [
           },
         ],
       },
+      // Public: opened from email links, signed in or not.
+      { path: "/verify-email", lazy: lazyPage.verifyEmail },
+      { path: "/unsubscribe", lazy: lazyPage.unsubscribe },
       { path: "*", lazy: lazyPage.notFound },
     ],
   },

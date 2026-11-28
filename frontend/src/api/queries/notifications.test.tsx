@@ -35,6 +35,8 @@ function note(id: number, overrides: Partial<Notification> = {}): Notification {
     created_at: "2026-11-27T08:00:00Z",
     delivered: false,
     delivery_error: null,
+    email_status: null,
+    email_error: null,
     read_at: null,
     ...overrides,
   };

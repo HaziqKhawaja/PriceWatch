@@ -15,6 +15,8 @@ const USER = {
   email: "ada@example.com",
   role: "user",
   created_at: "2026-11-01T00:00:00Z",
+  email_verified: true,
+  email_alerts_available: true,
 };
 
 function renderAt(path: string) {
@@ -55,6 +57,8 @@ beforeAll(async () => {
     import("@/pages/ProductPage"),
     import("@/pages/NotificationsPage"),
     import("@/pages/NotFoundPage"),
+    import("@/pages/VerifyEmailPage"),
+    import("@/pages/UnsubscribePage"),
     import("@/components/products/AddProductDialog"),
   ]);
 }, 30_000);
@@ -64,6 +68,26 @@ afterEach(() => {
 });
 
 describe("routing", () => {
+  it.each([
+    ["/verify-email", /could not verify/i],
+    ["/unsubscribe", /could not unsubscribe/i],
+  ])(
+    "serves %s without a session and keeps signed-in users there",
+    async (path, heading) => {
+      signedOut();
+      const { router, queryClient } = renderAt(path);
+      expect(await screen.findByRole("heading", { name: heading })).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe(path);
+      queryClient.clear();
+      signedIn();
+      const second = renderAt(path);
+      expect(await screen.findAllByRole("heading", { name: heading })).not.toHaveLength(
+        0,
+      );
+      expect(second.router.state.location.pathname).toBe(path);
+    },
+  );
+
   it("redirects a signed-out visitor from a protected page to login with next", async () => {
     signedOut();
     const { router } = renderAt("/products/7?range=30d");

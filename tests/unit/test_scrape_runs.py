@@ -705,3 +705,38 @@ def test_run_resets_penalties(db_session, seed_retailers, factory, monkeypatch):
     monkeypatch.setattr(scrape_runs.rate_limiter, "reset_penalties", lambda: called.append(1))
     run_once(db_session, factory)
     assert called == [1]
+
+
+@responses.activate
+def test_email_sent_after_webhook_for_opted_in_verified_watch(
+    db_session, seed_retailers, factory, email_on, fake_smtp
+):
+    from app.models import User, Watch
+
+    p, Notification = _alert_setup(db_session, 200)
+    db_session.scalar(select(Watch)).notify_by_email = True
+    db_session.scalar(select(User)).email_verified_at = datetime.now(UTC)
+    db_session.commit()
+    run = new_run(db_session)
+    execute_scrape_run(run.id, factory)
+    n = db_session.scalar(select(Notification))
+    assert n.delivered is True
+    assert n.email_status == "sent"
+    assert len(fake_smtp.log[0].messages) == 1
+
+
+@responses.activate
+def test_email_exception_does_not_fail_product_or_webhook(
+    db_session, seed_retailers, factory, monkeypatch
+):
+    p, Notification = _alert_setup(db_session, 200)
+
+    def boom(db, ids):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(scrape_runs.email_alerts, "deliver_email_notifications", boom)
+    run = new_run(db_session)
+    execute_scrape_run(run.id, factory)
+    db_session.refresh(run)
+    assert (run.succeeded, run.failed) == (1, 0)
+    assert db_session.scalar(select(Notification)).delivered is True

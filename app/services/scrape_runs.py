@@ -11,7 +11,7 @@ from app.db import SessionLocal
 from app.models import PriceSnapshot, Product, Retailer, ScrapeRun
 from app.scrapers.base import ParseError, UnsupportedURLError
 from app.scrapers.registry import get_scraper_by_key
-from app.services import alerts, webhooks
+from app.services import alerts, email_alerts, webhooks
 from app.services.rate_limit import rate_limiter
 from app.services.scraping import FetchError, scrape
 
@@ -121,6 +121,11 @@ def _scrape_product(db: Session, product_id: int) -> None:
     except Exception:
         db.rollback()
         logger.exception("Webhook delivery failed for product %s", product_id)
+    try:
+        email_alerts.deliver_email_notifications(db, notification_ids)
+    except Exception:
+        db.rollback()
+        logger.exception("Email delivery failed for product %s", product_id)
 
 
 def _record_failure(db: Session, product_id: int, exc: Exception) -> None:

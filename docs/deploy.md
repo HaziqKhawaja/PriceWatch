@@ -30,6 +30,9 @@ fly secrets set \
   ADMIN_EMAIL='you@example.com' \
   ADMIN_PASSWORD='a-long-unique-password'   # at least 12 characters
 # optional: fly secrets set BESTBUY_API_KEY=...
+# optional email alerts (see "Email alerts" below):
+# fly secrets set SMTP_HOST=smtp.resend.com SMTP_USERNAME=resend SMTP_PASSWORD=... \
+#   SMTP_FROM='PriceWatch <alerts@yourdomain.com>' APP_BASE_URL='https://<project>.vercel.app'
 fly deploy --ha=false
 fly scale count 1
 fly status
@@ -47,6 +50,22 @@ In production the API refuses to start if the settings are unsafe (short or defa
 3. Confirm the `/api/:path*` rewrite in `frontend/vercel.json` points at your Fly app.
 4. Set the production branch to `main` and deploy.
 
+### Email alerts (optional)
+
+Email is off until `SMTP_HOST` is set. Any SMTP provider works (Resend, Postmark, SES, Mailgun, Gmail). Set the credentials as Fly secrets:
+
+```sh
+fly secrets set \
+  SMTP_HOST=smtp.example.com SMTP_PORT=587 SMTP_SECURITY=starttls \
+  SMTP_USERNAME='...' SMTP_PASSWORD='...' \
+  SMTP_FROM='PriceWatch <alerts@yourdomain.com>' \
+  APP_BASE_URL='https://<project>.vercel.app'
+```
+
+- `APP_BASE_URL` is the public Vercel URL (https, no trailing slash). It builds the links in emails: verification, "View on PriceWatch" and unsubscribe. The `/api` links in the one-click unsubscribe headers go through the same Vercel rewrite.
+- Verify the domain of `SMTP_FROM` with your provider and publish the SPF and DKIM DNS records it gives you. Without them, mail is likely to land in spam or be rejected.
+- Use `SMTP_SECURITY=ssl` for implicit-TLS providers (usually port 465). Production refuses to start with `SMTP_SECURITY=none`, a non-https or localhost `APP_BASE_URL`, or the default `SMTP_FROM`, once `SMTP_HOST` is set.
+
 ## 5. Smoke test
 
 - `curl https://<app>.fly.dev/health` returns OK.
@@ -55,6 +74,7 @@ In production the API refuses to start if the settings are unsafe (short or defa
 - `fly logs` shows a scheduler tick.
 - `curl -I https://<project>.vercel.app/` shows `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` and `Strict-Transport-Security`.
 - `/docs` and `/openapi.json` return 404 on the API.
+- If email is configured: register a new account and confirm the verification email arrives and its link verifies the address.
 
 ## 6. Operations
 

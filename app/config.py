@@ -1,9 +1,12 @@
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
+
+DEFAULT_SMTP_FROM = "PriceWatch <alerts@localhost>"
 
 
 class Settings(BaseSettings):
@@ -48,6 +51,21 @@ class Settings(BaseSettings):
     # Comma-separated hostnames exempt from the webhook private-address block
     # (e.g. "host.docker.internal" for local testing). Empty = no exemptions.
     WEBHOOK_ALLOWED_HOSTS: str = ""
+    # Email alerts (SPEC 18). Empty SMTP_HOST disables email.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_SECURITY: Literal["starttls", "ssl", "none"] = "starttls"
+    SMTP_FROM: str = DEFAULT_SMTP_FROM
+    SMTP_TIMEOUT_SECONDS: int = 10
+    # Public origin of the web app, used to build links in emails.
+    APP_BASE_URL: str = "http://localhost:5173"
+
+    @field_validator("APP_BASE_URL")
+    @classmethod
+    def _strip_base_url_slash(cls, url: str) -> str:
+        return url.strip().rstrip("/")
 
     @field_validator("DATABASE_URL", "TEST_DATABASE_URL")
     @classmethod
@@ -62,6 +80,10 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.APP_ENV == "production"
+
+    @property
+    def email_enabled(self) -> bool:
+        return bool(self.SMTP_HOST.strip())
 
     @model_validator(mode="after")
     def _validate_production(self) -> "Settings":
@@ -82,6 +104,14 @@ class Settings(BaseSettings):
             problems.append("SCRAPER_ALLOWED_HOSTS must be empty in production")
         if self.webhook_allowed_hosts:
             problems.append("WEBHOOK_ALLOWED_HOSTS must be empty in production")
+        if self.email_enabled:
+            if self.SMTP_SECURITY == "none":
+                problems.append("SMTP_SECURITY must not be 'none' in production")
+            base = urlparse(self.APP_BASE_URL)
+            if base.scheme != "https" or base.hostname in {None, "localhost", "127.0.0.1", "::1"}:
+                problems.append("APP_BASE_URL must be an https:// URL and not localhost")
+            if self.SMTP_FROM == DEFAULT_SMTP_FROM:
+                problems.append("SMTP_FROM must not be the default")
         if problems:
             raise ValueError("Invalid production settings:\n- " + "\n- ".join(problems))
         return self

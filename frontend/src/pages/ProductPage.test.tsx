@@ -49,6 +49,7 @@ function watchItem(overrides = {}) {
     },
     target_price: "110.00",
     notify_on_restock: true,
+    notify_by_email: false,
     webhook_url: null,
     active: true,
     price_alert_active: true,

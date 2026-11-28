@@ -3,6 +3,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
 import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
+import { useMe, useSendVerificationEmail } from "@/api/queries/auth";
 import {
   useCreateWatch,
   useDeleteWatch,
@@ -75,6 +76,10 @@ export function EditWatchSheet({
   const update = useUpdateWatch();
   const create = useCreateWatch();
   const del = useDeleteWatch();
+  const { data: me } = useMe();
+  const sendVerification = useSendVerificationEmail();
+  const emailAvailable = me?.email_alerts_available === true;
+  const emailVerified = me?.email_verified === true;
 
   const {
     register,
@@ -151,6 +156,13 @@ export function EditWatchSheet({
         },
       });
     }
+  };
+
+  const sendVerificationEmail = () => {
+    sendVerification.mutate(undefined, {
+      onSuccess: () => toast.success(`Verification email sent to ${me?.email ?? ""}`),
+      onError: (error) => toast.error(error.message),
+    });
   };
 
   const confirmDelete = () => {
@@ -242,6 +254,44 @@ export function EditWatchSheet({
                     aria-describedby="watch-restock-help"
                     checked={field.value}
                     disabled={stockUnknown}
+                    onCheckedChange={field.onChange}
+                  />
+                )}
+              />
+            </div>
+
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <Label htmlFor="watch-email">Email alerts</Label>
+                <p id="watch-email-help" className="text-sm text-muted-foreground">
+                  {!emailAvailable
+                    ? "Email isn't set up on this server."
+                    : emailVerified
+                      ? `Email me at ${me?.email}.`
+                      : "Verify your email to receive these."}
+                </p>
+                {emailAvailable && !emailVerified && (
+                  <Button
+                    type="button"
+                    variant="link"
+                    className="h-auto p-0"
+                    disabled={sendVerification.isPending}
+                    onClick={sendVerificationEmail}
+                  >
+                    Send verification email
+                  </Button>
+                )}
+              </div>
+              <Controller
+                control={control}
+                name="notify_by_email"
+                render={({ field }) => (
+                  <Switch
+                    id="watch-email"
+                    aria-describedby="watch-email-help"
+                    checked={field.value}
+                    // Still allow switching off if email was disabled server-side later.
+                    disabled={!emailAvailable && !field.value}
                     onCheckedChange={field.onChange}
                   />
                 )}

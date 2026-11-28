@@ -4,6 +4,12 @@ from collections.abc import Iterator
 from pathlib import Path
 
 os.environ["SCHEDULER_ENABLED"] = "false"
+# Compose gives the api container SMTP_HOST=mailpit; tests run with email disabled
+# unless a test enables it, and never open a real socket.
+os.environ["SMTP_HOST"] = ""
+os.environ["SMTP_PORT"] = "587"
+os.environ["SMTP_SECURITY"] = "starttls"
+os.environ["APP_BASE_URL"] = "http://localhost:5173"
 
 import pytest
 from alembic import command
@@ -71,6 +77,7 @@ def _auth_limits_isolation() -> Iterator[None]:
         auth_limits.login_email_failures,
         auth_limits.login_ip_attempts,
         auth_limits.register_ip_attempts,
+        auth_limits.verify_email_sends,
     )
     for limiter in limiters:
         limiter.clear()
@@ -153,3 +160,72 @@ def seed_retailers(db_session: Session) -> None:
     from app.seed import seed_retailers as _seed
 
     _seed(db_session)
+
+
+@pytest.fixture
+def email_on(monkeypatch) -> Iterator[None]:
+    """Enable email (SMTP_HOST set) for one test; pair with `fake_smtp` or a send_email stub."""
+    monkeypatch.setenv("SMTP_HOST", "smtp.test")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("APP_BASE_URL", "http://app.test")
+    monkeypatch.setenv("SMTP_FROM", "PriceWatch <alerts@app.test>")
+    get_settings.cache_clear()
+    yield
+    monkeypatch.undo()
+    os.environ["SMTP_HOST"] = ""
+    get_settings.cache_clear()
+
+
+class FakeSMTP:
+    """Stands in for smtplib.SMTP / SMTP_SSL; records calls in `FakeSMTP.log`."""
+
+    log: list = []
+    kind = "smtp"
+    fail_on: str | None = None
+
+    def __init__(self, host, port, **kwargs):
+        self.calls: list = []
+        FakeSMTP.log.append(self)
+        self.calls.append(("connect", self.kind, host, port, kwargs.get("timeout")))
+        self.messages: list = []
+        if FakeSMTP.fail_on == "connect":
+            raise OSError("connection refused")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def starttls(self, **kwargs):
+        self.calls.append(("starttls",))
+
+    def login(self, user, password):
+        self.calls.append(("login", user, password))
+        if FakeSMTP.fail_on == "login":
+            import smtplib
+
+            raise smtplib.SMTPAuthenticationError(535, b"bad credentials")
+
+    def send_message(self, message):
+        self.calls.append(("send",))
+        if FakeSMTP.fail_on == "send":
+            import smtplib
+
+            raise smtplib.SMTPRecipientsRefused({"x": (550, b"no")})
+        self.messages.append(message)
+
+
+class FakeSMTPSSL(FakeSMTP):
+    kind = "ssl"
+
+
+@pytest.fixture
+def fake_smtp(monkeypatch) -> type[FakeSMTP]:
+    from app.services import mailer
+
+    FakeSMTP.log = []
+    FakeSMTP.fail_on = None
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(mailer.smtplib, "SMTP_SSL", FakeSMTPSSL)
+    return FakeSMTP

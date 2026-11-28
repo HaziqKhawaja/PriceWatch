@@ -19,6 +19,11 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(Text)
     role: Mapped[str] = mapped_column(Text, default="user", server_default="user")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def email_verified(self) -> bool:
+        return self.email_verified_at is not None
 
     watches: Mapped[list["Watch"]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True

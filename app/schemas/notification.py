@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -17,4 +18,6 @@ class NotificationRead(BaseModel):
     created_at: datetime
     delivered: bool
     delivery_error: str | None
+    email_status: Literal["sent", "failed", "skipped"] | None
+    email_error: str | None
     read_at: datetime | None

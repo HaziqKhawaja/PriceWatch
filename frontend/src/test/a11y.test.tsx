@@ -12,6 +12,8 @@ import { EditWatchSheet } from "@/components/watches/EditWatchSheet";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LoginPage } from "@/pages/LoginPage";
 import { NotificationsPage } from "@/pages/NotificationsPage";
+import { UnsubscribePage } from "@/pages/UnsubscribePage";
+import { VerifyEmailPage } from "@/pages/VerifyEmailPage";
 import { ProductPage } from "@/pages/ProductPage";
 import { RegisterPage } from "@/pages/RegisterPage";
 import { WatchlistPage } from "@/pages/WatchlistPage";
@@ -24,7 +26,14 @@ vi.mock("sonner", () => ({
   Toaster: () => null,
 }));
 
-const user = { id: 1, email: "ada@example.com", role: "user", created_at: "2026-01-01" };
+const user = {
+  id: 1,
+  email: "ada@example.com",
+  role: "user",
+  created_at: "2026-01-01",
+  email_verified: true,
+  email_alerts_available: true,
+};
 
 function summary(id: number, title: string, over: Partial<WatchSummary> = {}) {
   return {
@@ -33,6 +42,7 @@ function summary(id: number, title: string, over: Partial<WatchSummary> = {}) {
     product: { id: id + 100, title, url: "u", current_price: "39.99", in_stock: true },
     target_price: "35.00",
     notify_on_restock: true,
+    notify_by_email: false,
     webhook_url: null,
     active: true,
     price_alert_active: true,
@@ -100,6 +110,36 @@ describe("accessibility (axe)", () => {
     await expectNoAxeViolations(container);
   });
 
+  it("Verify email page (success)", async () => {
+    server.use(
+      http.post(
+        "*/api/v1/auth/verify-email",
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    const { container } = renderWithProviders(<VerifyEmailPage />, {
+      route: "/verify-email?token=t",
+    });
+    await screen.findByRole("heading", { name: "Email verified" });
+    await expectNoAxeViolations(container);
+  });
+
+  it("Verify email page (invalid link)", async () => {
+    const { container } = renderWithProviders(<VerifyEmailPage />, {
+      route: "/verify-email",
+    });
+    await screen.findByRole("alert");
+    await expectNoAxeViolations(container);
+  });
+
+  it("Unsubscribe page", async () => {
+    const { container } = renderWithProviders(<UnsubscribePage />, {
+      route: "/unsubscribe?token=t",
+    });
+    await screen.findByRole("button", { name: "Stop email alerts" });
+    await expectNoAxeViolations(container);
+  });
+
   it("Watchlist with rows", async () => {
     serveNotifications();
     serveWatches([
@@ -160,6 +200,7 @@ describe("accessibility (axe)", () => {
               product_id: 4,
               target_price: "110.00",
               notify_on_restock: true,
+              notify_by_email: false,
               webhook_url: null,
               active: true,
               price_alert_active: true,
@@ -220,6 +261,7 @@ describe("accessibility (axe)", () => {
             product_id: 3,
             target_price: "35.00",
             notify_on_restock: false,
+            notify_by_email: false,
             webhook_url: null,
             active: true,
           } as Watch
@@ -227,6 +269,26 @@ describe("accessibility (axe)", () => {
       />,
     );
     const dialog = await screen.findByRole("dialog");
+    await expectNoAxeViolations(dialog);
+  });
+
+  it("EditWatchSheet open with unverified email", async () => {
+    server.use(
+      http.get("*/api/v1/auth/me", () =>
+        HttpResponse.json({ ...user, email_verified: false }),
+      ),
+    );
+    renderWithProviders(
+      <EditWatchSheet
+        open
+        onOpenChange={() => {}}
+        productTitle="Acme Kettle"
+        productId={3}
+        watch={null}
+      />,
+    );
+    const dialog = await screen.findByRole("dialog");
+    await screen.findByRole("button", { name: "Send verification email" });
     await expectNoAxeViolations(dialog);
   });
 

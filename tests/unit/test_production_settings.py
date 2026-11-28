@@ -95,3 +95,41 @@ def test_database_url_uses_psycopg_driver(raw):
     expected = "postgresql+psycopg://u:p@ep-x.neon.tech/db?sslmode=require"
     assert s.DATABASE_URL == expected
     assert s.TEST_DATABASE_URL == expected
+
+
+EMAIL_GOOD = {
+    "SMTP_HOST": "smtp.resend.com",
+    "SMTP_FROM": "PriceWatch <alerts@example.com>",
+    "APP_BASE_URL": "https://pricewatch.vercel.app/",
+}
+
+
+def test_email_disabled_by_default_and_skips_email_rules():
+    s = make(SMTP_SECURITY="none", APP_BASE_URL="http://localhost:5173")
+    assert not s.email_enabled
+
+
+def test_valid_production_email_config_strips_slash():
+    s = make(**EMAIL_GOOD)
+    assert s.email_enabled
+    assert s.APP_BASE_URL == "https://pricewatch.vercel.app"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fragment"),
+    [
+        ({"SMTP_SECURITY": "none"}, "SMTP_SECURITY"),
+        ({"APP_BASE_URL": "http://pricewatch.vercel.app"}, "APP_BASE_URL"),
+        ({"APP_BASE_URL": "https://localhost:5173"}, "APP_BASE_URL"),
+        ({"SMTP_FROM": "PriceWatch <alerts@localhost>"}, "SMTP_FROM"),
+    ],
+)
+def test_each_email_rule(overrides, fragment):
+    with pytest.raises(ValidationError) as exc:
+        make(**{**EMAIL_GOOD, **overrides})
+    assert fragment in str(exc.value)
+
+
+def test_development_email_settings_are_not_validated():
+    s = Settings(_env_file=None, SMTP_HOST="mailpit", SMTP_SECURITY="none")
+    assert s.email_enabled

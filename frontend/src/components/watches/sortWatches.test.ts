@@ -26,6 +26,7 @@ function w(
     },
     target_price: null,
     notify_on_restock: false,
+    notify_by_email: false,
     webhook_url: null,
     active: true,
     price_alert_active: false,
