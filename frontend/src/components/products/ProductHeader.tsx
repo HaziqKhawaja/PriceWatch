@@ -6,6 +6,7 @@ import { StockBadge } from "@/components/watches/StockBadge";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import { NextUpdateCountdown } from "./NextUpdateCountdown";
 
 export function ProductHeader({
   product,
@@ -42,7 +43,7 @@ export function ProductHeader({
           </a>
         </p>
       </div>
-      {/* Price row: only price, stock and last checked. */}
+      {/* Price row: price, stock and last checked; next-update countdown pinned right. */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <PriceDisplay
           price={product.current_price}
@@ -64,6 +65,7 @@ export function ProductHeader({
         ) : (
           <span className="text-sm text-muted-foreground">Not checked yet</span>
         )}
+        <NextUpdateCountdown nextScrapeAt={product.next_scrape_at} className="ml-auto" />
       </div>
       {(showLabels || actions) && (
         <div className="flex flex-wrap items-center gap-2">

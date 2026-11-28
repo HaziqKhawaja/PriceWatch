@@ -130,4 +130,31 @@ describe("ProductHeader", () => {
     expect(screen.getByText("All-time low")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Act" })).toBeInTheDocument();
   });
+
+  it("puts the next-update countdown last on the price row, pinned right", () => {
+    const next = new Date(Date.now() + (3 * 3600 + 5 * 60 + 30) * 1000).toISOString();
+    renderHeader({ ...product, next_scrape_at: next });
+    const timer = screen.getByTestId("next-update");
+    expect(timer).toHaveTextContent(/^Time until next update: 3h 0[45]m \d{2}s$/);
+    expect(timer.parentElement?.lastElementChild).toBe(timer);
+    expect(timer).toHaveClass("ml-auto");
+    expect(timer.parentElement).toContainElement(screen.getByTestId("current-price"));
+  });
+
+  it("says any moment now when the product is due", () => {
+    renderHeader({
+      ...product,
+      next_scrape_at: new Date(Date.now() - 60_000).toISOString(),
+    });
+    expect(screen.getByTestId("next-update")).toHaveTextContent(
+      "Time until next update: any moment now",
+    );
+  });
+
+  it("says not scheduled without a next scrape time", () => {
+    renderHeader(product);
+    expect(screen.getByTestId("next-update")).toHaveTextContent(
+      "Time until next update: not scheduled",
+    );
+  });
 });

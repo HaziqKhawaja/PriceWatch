@@ -65,6 +65,26 @@ export function formatRelativeTime(
   return `${formatDistanceStrict(d, now, { locale: shortLocale })} ago`;
 }
 
+/** Countdown to a future time: "5h 03m 09s", "12m 05s", "42s"; null if past/invalid. */
+export function formatCountdown(
+  iso: string | null | undefined,
+  now: Date = new Date(),
+): string | null {
+  const d = parseDate(iso);
+  if (!d) return null;
+  const total = Math.ceil((d.getTime() - now.getTime()) / 1000);
+  if (total <= 0) return null;
+  const days = Math.floor(total / 86_400);
+  const h = Math.floor((total % 86_400) / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (days > 0) return `${days}d ${h}h ${pad(m)}m`;
+  if (h > 0) return `${h}h ${pad(m)}m ${pad(s)}s`;
+  if (m > 0) return `${m}m ${pad(s)}s`;
+  return `${s}s`;
+}
+
 /** Absolute local date and time, e.g. "Nov 27, 2026, 8:00 AM". */
 export function formatDateTime(iso: string | null | undefined): string {
   const d = parseDate(iso);

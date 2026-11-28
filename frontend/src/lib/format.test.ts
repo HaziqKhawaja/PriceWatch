@@ -1,5 +1,6 @@
 import {
   currencyPrefix,
+  formatCountdown,
   formatDateTime,
   formatMoney,
   formatPercent,
@@ -66,5 +67,21 @@ describe("formatDateTime", () => {
   it("returns an em dash for null/invalid", () => {
     expect(formatDateTime(null)).toBe("—");
     expect(formatDateTime("nope")).toBe("—");
+  });
+});
+
+describe("formatCountdown", () => {
+  const now = new Date("2026-11-27T12:00:00Z");
+  it("formats days, hours, minutes and seconds", () => {
+    expect(formatCountdown("2026-11-29T15:04:00Z", now)).toBe("2d 3h 04m");
+    expect(formatCountdown("2026-11-27T17:03:09Z", now)).toBe("5h 03m 09s");
+    expect(formatCountdown("2026-11-27T12:12:05Z", now)).toBe("12m 05s");
+    expect(formatCountdown("2026-11-27T12:00:42Z", now)).toBe("42s");
+  });
+  it("returns null when due, past, null or invalid", () => {
+    expect(formatCountdown("2026-11-27T12:00:00Z", now)).toBeNull();
+    expect(formatCountdown("2026-11-27T11:00:00Z", now)).toBeNull();
+    expect(formatCountdown(null, now)).toBeNull();
+    expect(formatCountdown("nope", now)).toBeNull();
   });
 });
