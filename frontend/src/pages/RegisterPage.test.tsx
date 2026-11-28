@@ -142,6 +142,33 @@ describe("RegisterPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/can't reach the server/i);
   });
 
+  it("shows the closed-registration message on 403", async () => {
+    server.use(
+      http.post("*/api/v1/auth/register", () =>
+        HttpResponse.json({ detail: "Registration is closed" }, { status: 403 }),
+      ),
+    );
+    renderPage();
+    await fill();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Registration is closed");
+  });
+
+  it("shows the rate-limit message on 429", async () => {
+    server.use(
+      http.post("*/api/v1/auth/register", () =>
+        HttpResponse.json(
+          { detail: "Too many sign-up attempts. Try again in 1 minute." },
+          { status: 429 },
+        ),
+      ),
+    );
+    renderPage();
+    await fill();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Too many sign-up attempts. Try again in 1 minute.",
+    );
+  });
+
   it("maps server validation errors onto fields", async () => {
     server.use(
       http.post("*/api/v1/auth/register", () =>

@@ -102,6 +102,22 @@ describe("LoginPage", () => {
     expect(screen.queryByTestId("where")).not.toBeInTheDocument();
   });
 
+  it("shows the rate-limit message on 429", async () => {
+    server.use(
+      http.post("*/api/v1/auth/login", () =>
+        HttpResponse.json(
+          { detail: "Too many login attempts. Try again in 12 minutes." },
+          { status: 429 },
+        ),
+      ),
+    );
+    renderPage();
+    await fill();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Too many login attempts. Try again in 12 minutes.",
+    );
+  });
+
   it("shows the message for other errors", async () => {
     server.use(http.post("*/api/v1/auth/login", () => HttpResponse.error()));
     renderPage();

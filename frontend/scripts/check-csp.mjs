@@ -1,4 +1,5 @@
-// Verifies that the CSP script hash in nginx.conf (and csp-theme-hash.txt) matches
+// Verifies that the CSP script hash in nginx.conf, vercel.json (whose CSP must equal
+// nginx's) and csp-theme-hash.txt matches
 // the inline theme script in index.html. Editing that script without updating the
 // hash would make browsers block it in production (theme flash / wrong theme).
 import { createHash } from "node:crypto";
@@ -22,6 +23,25 @@ if (read("csp-theme-hash.txt").trim() !== hash) problems.push("csp-theme-hash.tx
 const nginx = read("nginx.conf");
 const scriptSrc = nginx.match(/script-src ([^;"]*)/)?.[1] ?? "";
 if (!scriptSrc.split(/\s+/).includes(hash)) problems.push("nginx.conf script-src");
+
+const nginxCsp = nginx.match(/set \$csp "([^"]*)";/)?.[1];
+let vercelCsp;
+try {
+  const vercel = JSON.parse(read("vercel.json"));
+  vercelCsp = vercel.headers
+    ?.find((h) => h.source === "/(.*)")
+    ?.headers?.find((h) => h.key === "Content-Security-Policy")?.value;
+} catch {
+  vercelCsp = undefined;
+}
+const vercelScriptSrc = vercelCsp?.match(/script-src ([^;]*)/)?.[1] ?? "";
+if (
+  vercelCsp === undefined ||
+  vercelCsp !== nginxCsp ||
+  !vercelScriptSrc.split(/\s+/).includes(hash)
+) {
+  problems.push("vercel.json Content-Security-Policy");
+}
 
 if (problems.length > 0) {
   console.error(`CSP hash mismatch in: ${problems.join(", ")}`);

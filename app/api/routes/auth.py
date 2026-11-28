@@ -5,6 +5,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentUser, DbSession, verify_csrf
+from app.config import get_settings
 from app.schemas.auth import Token, UserCreate, UserRead
 from app.services.auth import (
     ACCESS_COOKIE,
@@ -15,12 +16,29 @@ from app.services.auth import (
     get_user_by_email,
     set_session_cookies,
 )
+from app.services.auth_limits import (
+    login_email_failures,
+    login_ip_attempts,
+    register_ip_attempts,
+    too_many,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
 @router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
-def register(payload: UserCreate, db: DbSession):
+def register(payload: UserCreate, db: DbSession, request: Request):
+    if not get_settings().REGISTRATION_ENABLED:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration is closed")
+    ip = _client_ip(request)
+    wait = register_ip_attempts.retry_after(ip)
+    if wait is not None:
+        raise too_many("sign-up", wait)
+    register_ip_attempts.hit(ip)
     conflict = HTTPException(
         status_code=status.HTTP_409_CONFLICT, detail="Email already registered"
     )
@@ -34,14 +52,31 @@ def register(payload: UserCreate, db: DbSession):
 
 
 @router.post("/login", response_model=Token)
-def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: DbSession, response: Response):
+def login(
+    form: Annotated[OAuth2PasswordRequestForm, Depends()],
+    db: DbSession,
+    response: Response,
+    request: Request,
+):
+    ip = _client_ip(request)
+    email = form.username.strip().lower()
+    waits = [
+        w
+        for w in (login_ip_attempts.retry_after(ip), login_email_failures.retry_after(email))
+        if w is not None
+    ]
+    if waits:
+        raise too_many("login", max(waits))
+    login_ip_attempts.hit(ip)
     user = authenticate(db, form.username, form.password)
     if user is None:
+        login_email_failures.hit(email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    login_email_failures.reset(email)
     token = create_access_token(user)
     set_session_cookies(response, token)
     return Token(access_token=token)

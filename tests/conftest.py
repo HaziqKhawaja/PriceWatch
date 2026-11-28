@@ -63,6 +63,22 @@ def _fetch_isolation(monkeypatch) -> Iterator[None]:
     rate_limiter.reset_penalties()
 
 
+@pytest.fixture(autouse=True)
+def _auth_limits_isolation() -> Iterator[None]:
+    from app.services import auth_limits
+
+    limiters = (
+        auth_limits.login_email_failures,
+        auth_limits.login_ip_attempts,
+        auth_limits.register_ip_attempts,
+    )
+    for limiter in limiters:
+        limiter.clear()
+    yield
+    for limiter in limiters:
+        limiter.clear()
+
+
 ALEMBIC_INI = Path(__file__).resolve().parent.parent / "alembic.ini"
 
 

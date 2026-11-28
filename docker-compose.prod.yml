@@ -1,5 +1,12 @@
-# Production-like override: docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build
+# Production-like local override: docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build
+# Serves the built frontend through nginx and runs the API from the slim `runtime`
+# image (no tests or dev tools). Keeps APP_ENV=development and the mocks: it runs
+# over plain HTTP on localhost. The real deployment is described in docs/deploy.md.
 services:
+  api:
+    build:
+      context: .
+      target: runtime
   frontend:
     build:
       context: ./frontend

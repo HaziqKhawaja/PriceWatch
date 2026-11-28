@@ -260,6 +260,12 @@ The image copies source at build time, so mount the repo (`-v "$PWD":/app`) when
 
 CI (`.github/workflows/ci.yml`) runs on every push and pull request: Postgres 16 service, Python 3.12, `ruff check .` and `ruff format --check .`, `alembic upgrade head`, then `pytest` with the scheduler disabled. The 85% coverage gate is configured in `pyproject.toml`. A separate frontend job checks that the generated OpenAPI schema and TypeScript types are current, then runs lint, typecheck, Prettier, the CSP hash check, Vitest (80% gate), the production build, and a `prod` image build.
 
+## Deployment
+
+Production runs the static frontend on Vercel, the API plus scheduler on a single Fly.io machine, and Postgres on Neon. The browser only talks to the Vercel origin, which rewrites `/api/*` to the Fly app, so cookies stay first-party. The API must run as exactly one machine because the scheduler and the auth rate limits are in-process.
+
+Step-by-step setup, rollback and smoke tests are in [docs/deploy.md](docs/deploy.md). Config lives in `fly.toml` and `frontend/vercel.json`.
+
 ## Known limitations and open questions
 
 From SPEC.md section 15:

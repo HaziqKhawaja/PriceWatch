@@ -11,3 +11,7 @@ htmlcov
 .ruff_cache
 SPEC.md
 frontend/
+node_modules
+docs/
+FRONTEND_SPEC.md
+fly.toml

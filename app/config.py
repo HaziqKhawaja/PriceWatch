@@ -1,11 +1,19 @@
 from functools import lru_cache
+from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # hide_input_in_errors: a failed validation must not echo secrets into logs.
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
+    # "production" turns on startup validation and disables the API docs routes.
+    APP_ENV: Literal["development", "production"] = "development"
+    # When false, POST /auth/register returns 403.
+    REGISTRATION_ENABLED: bool = True
     DATABASE_URL: str = "postgresql+psycopg://pricewatch:pricewatch@db:5432/pricewatch"
     TEST_DATABASE_URL: str = (
         "postgresql+psycopg://pricewatch:pricewatch@db-test:5432/pricewatch_test"
@@ -40,6 +48,33 @@ class Settings(BaseSettings):
     # Comma-separated hostnames exempt from the webhook private-address block
     # (e.g. "host.docker.internal" for local testing). Empty = no exemptions.
     WEBHOOK_ALLOWED_HOSTS: str = ""
+
+    @property
+    def is_production(self) -> bool:
+        return self.APP_ENV == "production"
+
+    @model_validator(mode="after")
+    def _validate_production(self) -> "Settings":
+        if not self.is_production:
+            return self
+        problems: list[str] = []
+        if len(self.JWT_SECRET) < 32 or self.JWT_SECRET in {"dev-insecure-secret", "change-me"}:
+            problems.append("JWT_SECRET must be at least 32 characters and not a default value")
+        if self.COOKIE_SECURE is not True:
+            problems.append("COOKIE_SECURE must be true")
+        admin_pw = self.ADMIN_PASSWORD
+        if admin_pw and (admin_pw == "change-me" or len(admin_pw) < 12):
+            problems.append("ADMIN_PASSWORD must be at least 12 characters and not 'change-me'")
+        url = make_url(self.DATABASE_URL)
+        if url.host == "db" or url.password == "pricewatch":
+            problems.append("DATABASE_URL must not be the compose default (host db, pw pricewatch)")
+        if self.scraper_allowed_hosts:
+            problems.append("SCRAPER_ALLOWED_HOSTS must be empty in production")
+        if self.webhook_allowed_hosts:
+            problems.append("WEBHOOK_ALLOWED_HOSTS must be empty in production")
+        if problems:
+            raise ValueError("Invalid production settings:\n- " + "\n- ".join(problems))
+        return self
 
     @property
     def webhook_allowed_hosts(self) -> frozenset[str]:

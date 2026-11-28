@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.routes import api_router
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db import get_db
 from app.scheduler import shutdown_scheduler, start_scheduler
 from app.services.auth import set_session_cookies
@@ -32,7 +32,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         shutdown_scheduler(scheduler)
 
 
-app = FastAPI(title="PriceWatch", lifespan=lifespan)
+def _docs_kwargs(settings: Settings) -> dict[str, str | None]:
+    """Disable the interactive docs and schema routes in production."""
+    if settings.is_production:
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {}
+
+
+app = FastAPI(title="PriceWatch", lifespan=lifespan, **_docs_kwargs(get_settings()))
 app.include_router(api_router)
 
 
