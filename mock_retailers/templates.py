@@ -1,7 +1,11 @@
 """HTML rendering for each mock store (plain f-strings, everything escaped)."""
 
+import hashlib
 import json
+import struct
+import zlib
 from decimal import Decimal
+from functools import lru_cache
 from html import escape
 
 from mock_retailers.catalog import CATALOG, ITEM_IDS, SKU_PREFIX, STORE_NAMES, currency_of
@@ -11,6 +15,28 @@ NOT_FOUND_HTML = (
     "<!doctype html><html><head><title>Not found</title></head>"
     "<body><h1>404 - Page not found</h1><p>The page you requested does not exist.</p></body></html>"
 )
+
+
+IMAGE_SIZE = 240
+
+
+@lru_cache(maxsize=64)
+def product_png(store_key: str, item_id: int) -> bytes:
+    """A solid-colour PNG whose colour is derived from the store and item id."""
+    r, g, b = hashlib.sha256(f"{store_key}:{item_id}".encode()).digest()[:3]
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", IMAGE_SIZE, IMAGE_SIZE, 8, 2, 0, 0, 0)
+    row = b"\x00" + bytes((r, g, b)) * IMAGE_SIZE
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(row * IMAGE_SIZE))
+        + chunk(b"IEND", b"")
+    )
 
 
 def sku(store_key: str, item_id: int) -> str:
@@ -42,7 +68,7 @@ def _page(store_key: str, title: str, head_extra: str, body: str) -> str:
     )
 
 
-def render_shopalpha(item_id: int, tick: int) -> str:
+def render_shopalpha(item_id: int, tick: int, image_base: str = "") -> str:
     item = CATALOG["shopalpha"][item_id]
     price, in_stock = quote("shopalpha", item_id, tick)
     ld = {
@@ -50,6 +76,7 @@ def render_shopalpha(item_id: int, tick: int) -> str:
         "@type": "Product",
         "name": item.title,
         "sku": sku("shopalpha", item_id),
+        "image": f"{image_base}/images/{item_id}.png",
         "offers": {
             "@type": "Offer",
             "price": f"{price:.2f}",
@@ -79,7 +106,7 @@ def render_shopalpha(item_id: int, tick: int) -> str:
     return _page("shopalpha", item.title, head, body)
 
 
-def render_betamart(item_id: int, tick: int) -> str:
+def render_betamart(item_id: int, tick: int, image_base: str = "") -> str:
     item = CATALOG["betamart"][item_id]
     price, in_stock = quote("betamart", item_id, tick)
     stock = "in_stock" if in_stock else "out_of_stock"
@@ -101,10 +128,11 @@ def render_betamart(item_id: int, tick: int) -> str:
 <section><h2>You may also like</h2><ul>{related}</ul></section>
 <footer>BetaMart Rewards: earn $5.00 per $100.00 spent.</footer>
 """
-    return _page("betamart", item.title, "", body)
+    head = f'<meta property="og:image" content="{escape(image_base)}/images/{item_id}.png">'
+    return _page("betamart", item.title, head, body)
 
 
-def render_gammagoods(item_id: int, tick: int) -> str:
+def render_gammagoods(item_id: int, tick: int, image_base: str = "") -> str:
     item = CATALOG["gammagoods"][item_id]
     price, in_stock = quote("gammagoods", item_id, tick)
     related = "".join(
@@ -116,6 +144,7 @@ def render_gammagoods(item_id: int, tick: int) -> str:
 <div class="banner">Free shipping over $50.00 &bull; Extended warranty from $9.99</div>
 <ul class="breadcrumbs"><li><a href="/">Home</a></li><li><a href="#">Products</a></li></ul>
 <div class="product">
+  <img class="product-image" src="{escape(image_base)}/images/{item_id}.png" alt="">
   <h1 class="product-title">{escape(item.title)}</h1>
   <span class="sku">{sku("gammagoods", item_id)}</span>
   <span class="was-price">{_money(_was(price))}</span>

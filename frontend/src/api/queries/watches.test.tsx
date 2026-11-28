@@ -26,6 +26,7 @@ function makeSummary(overrides: Partial<WatchSummary> = {}): WatchSummary {
       currency: "USD",
       current_price: "39.99",
       in_stock: true,
+      image_url: null,
       scrape_status: "ok",
       scrape_error_code: null,
       scrape_error: null,

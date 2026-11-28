@@ -18,6 +18,7 @@ const PRODUCT: ProductWithWatch = {
   currency: "USD",
   current_price: "105.76",
   in_stock: true,
+  image_url: "/api/v1/images/tok.en",
   scrape_status: "ok",
   scrape_error_code: null,
   scrape_error: null,

@@ -1301,6 +1301,47 @@
         }
       }
     },
+    "/api/v1/images/{token}": {
+      "get": {
+        "tags": [
+          "images"
+        ],
+        "summary": "Get Image",
+        "operationId": "get_image_api_v1_images__token__get",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "image/*": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -1772,6 +1813,17 @@
             ],
             "title": "In Stock"
           },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
           "last_scraped_at": {
             "anyOf": [
               {
@@ -1845,6 +1897,7 @@
           "currency",
           "current_price",
           "in_stock",
+          "image_url",
           "last_scraped_at",
           "created_at",
           "scrape_status",
@@ -1911,6 +1964,17 @@
               }
             ],
             "title": "In Stock"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
           },
           "last_scraped_at": {
             "anyOf": [
@@ -1988,6 +2052,7 @@
           "currency",
           "current_price",
           "in_stock",
+          "image_url",
           "last_scraped_at",
           "created_at",
           "scrape_status",
@@ -2661,6 +2726,17 @@
             ],
             "title": "In Stock"
           },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
           "scrape_status": {
             "type": "string",
             "enum": [
@@ -2715,6 +2791,7 @@
           "currency",
           "current_price",
           "in_stock",
+          "image_url",
           "scrape_status",
           "scrape_error_code",
           "scrape_error",

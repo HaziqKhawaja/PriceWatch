@@ -225,6 +225,7 @@ def add_product_for_user(db: Session, user: User, url: str) -> tuple[Product, Wa
                 external_id=result.external_id,
                 current_price=result.price,
                 in_stock=result.in_stock,
+                image_url=result.image_url,
                 last_scraped_at=now,
                 scrape_status="ok",
                 next_scrape_at=next_scrape_time(

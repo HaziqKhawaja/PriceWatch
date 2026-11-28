@@ -15,6 +15,7 @@ const product: Product = {
   currency: "USD",
   current_price: "39.99",
   in_stock: true,
+  image_url: "/api/v1/images/tok.en",
   scrape_status: "ok",
   scrape_error_code: null,
   scrape_error: null,
@@ -35,6 +36,17 @@ function renderHeader(
 }
 
 describe("ProductHeader", () => {
+  it("renders the product image, or a placeholder when there is none", () => {
+    const { container, unmount } = renderHeader(product);
+    expect(container.querySelector("img")).toHaveAttribute(
+      "src",
+      "/api/v1/images/tok.en",
+    );
+    unmount();
+    renderHeader({ ...product, image_url: null });
+    expect(screen.getByTestId("product-image-placeholder")).toBeInTheDocument();
+  });
+
   it("renders title, retailer, price, stock and last checked", () => {
     renderHeader(product);
     expect(

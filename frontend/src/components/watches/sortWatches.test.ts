@@ -19,6 +19,7 @@ function w(
       currency: "USD",
       current_price: price,
       in_stock: true,
+      image_url: null,
       scrape_status: "ok",
       scrape_error_code: null,
       scrape_error: null,

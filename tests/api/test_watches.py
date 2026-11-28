@@ -83,6 +83,7 @@ def test_create(client, auth_headers, product):
         "currency": "USD",
         "current_price": "10.00",
         "in_stock": True,
+        "image_url": None,
         "scrape_status": "ok",
         "scrape_error_code": None,
         "scrape_error": None,

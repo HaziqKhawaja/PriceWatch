@@ -7,6 +7,7 @@ from app.scrapers.base import (
     ScrapeResult,
     parse_price,
 )
+from app.scrapers.structured_data import og_image
 
 
 class BetaMartScraper(BaseScraper):
@@ -36,4 +37,5 @@ class BetaMartScraper(BaseScraper):
             title=title,
             external_id=str(sku) if sku else None,
             currency=currency,
+            image_url=og_image(soup),
         )

@@ -102,6 +102,8 @@ def _scrape_product(db: Session, product_id: int) -> None:
     db.add(snapshot)
     product.current_price = result.price
     product.in_stock = result.in_stock
+    if result.image_url:  # a page without an image keeps the last known one
+        product.image_url = result.image_url
     product.last_scraped_at = now
     product.scrape_status = "ok"
     product.scrape_error_code = None

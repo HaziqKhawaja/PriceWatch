@@ -6,6 +6,7 @@ import { StockBadge } from "@/components/watches/StockBadge";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import { ProductImage } from "./ProductImage";
 import { NextUpdateCountdown } from "./NextUpdateCountdown";
 
 export function ProductHeader({
@@ -29,19 +30,22 @@ export function ProductHeader({
     (product.scrape_status && product.scrape_status !== "ok");
   return (
     <header className="flex flex-col gap-4">
-      <div className="min-w-0">
-        <h1 className="text-2xl font-semibold tracking-tight">{product.title}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          <a
-            href={product.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={`Open on ${retailer}`}
-            className="rounded-sm underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {retailer}
-          </a>
-        </p>
+      <div className="flex items-center gap-4">
+        <ProductImage src={product.image_url} alt="" size="lg" fit="contain" />
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight">{product.title}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            <a
+              href={product.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Open on ${retailer}`}
+              className="rounded-sm underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {retailer}
+            </a>
+          </p>
+        </div>
       </div>
       {/* Price row: price, stock and last checked; next-update countdown pinned right. */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

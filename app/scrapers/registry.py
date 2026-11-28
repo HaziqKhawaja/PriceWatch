@@ -1,7 +1,13 @@
 from dataclasses import dataclass, replace
 
 from app.scrapers.amazon import AmazonScraper
-from app.scrapers.base import SUPPORTED_CURRENCIES, BaseScraper, ParseError, ScrapeResult
+from app.scrapers.base import (
+    SUPPORTED_CURRENCIES,
+    BaseScraper,
+    ParseError,
+    ScrapeResult,
+    normalize_image_url,
+)
 from app.scrapers.bestbuy import BestBuyScraper
 from app.scrapers.betamart import BetaMartScraper
 from app.scrapers.gammagoods import GammaGoodsScraper
@@ -75,4 +81,7 @@ def detect(url: str, *, domain: str, rate_limit_seconds: float) -> Detection:
         else:
             return Detection(shopify, replace(result, currency=currency))
     generic = REGISTRY["generic"]
-    return Detection(generic, generic.parse(response.text))
+    result = generic.parse(response.text)
+    return Detection(
+        generic, replace(result, image_url=normalize_image_url(result.image_url, response.url))
+    )

@@ -151,3 +151,17 @@ def test_0005_downgrade_and_upgrade(engine: Engine) -> None:
         command.upgrade(config, "head")
         engine.dispose()
     assert "email_verified_at" in {c["name"] for c in inspect(engine).get_columns("users")}
+
+
+def test_0006_image_url_column_downgrade_and_upgrade(engine: Engine) -> None:
+    config = alembic_config(engine.url.render_as_string(hide_password=False))
+    engine.dispose()
+    try:
+        command.downgrade(config, "0005")
+        engine.dispose()
+        assert "image_url" not in {c["name"] for c in inspect(engine).get_columns("products")}
+    finally:
+        command.upgrade(config, "head")
+        engine.dispose()
+    cols = {c["name"]: c for c in inspect(engine).get_columns("products")}
+    assert cols["image_url"]["nullable"] is True

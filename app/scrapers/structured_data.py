@@ -1,6 +1,7 @@
 """schema.org Product extraction from JSON-LD and microdata (SPEC 16.4.1)."""
 
 import json
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
@@ -130,6 +131,22 @@ def _availability(offers: list[dict]) -> bool | None:
     return any(known)
 
 
+def _image_candidate(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value.strip() or None
+    if isinstance(value, list):
+        return next((c for c in map(_image_candidate, value) if c), None)
+    if isinstance(value, dict):
+        return _image_candidate(value.get("url")) or _image_candidate(value.get("contentUrl"))
+    return None
+
+
+def og_image(soup: BeautifulSoup) -> str | None:
+    meta = soup.find("meta", attrs={"property": "og:image"})
+    content = meta.get("content") if meta is not None else None
+    return str(content).strip() or None if content else None
+
+
 def _result_from_product(product: dict) -> ScrapeResult:
     raw_offers = product.get("offers")
     offers = raw_offers if isinstance(raw_offers, list) else [raw_offers]
@@ -161,6 +178,7 @@ def _result_from_product(product: dict) -> ScrapeResult:
         title=title.strip(),
         external_id=external_id or None,
         currency=currency,
+        image_url=_image_candidate(product.get("image")),
     )
 
 
@@ -193,4 +211,6 @@ def extract_product(html_or_soup: str | BeautifulSoup) -> ScrapeResult:
     titles = {r.title for r in results}
     if any(r.price != first.price for r in results) or any(n not in titles for _, n in errors):
         raise ParseError("Page has several products with different prices", code="ambiguous_price")
+    if first.image_url is None:
+        first = replace(first, image_url=next((r.image_url for r in results if r.image_url), None))
     return first

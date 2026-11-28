@@ -26,6 +26,7 @@ class GammaGoodsScraper(BaseScraper):
         title = title_el.get_text(strip=True) if title_el else ""
         if not title:
             raise ParseError("Missing title")
+        img = root.select_one("img.product-image")
         sku_el = root.select_one(".sku")
         sku = sku_el.get_text(strip=True) if sku_el else ""
         return ScrapeResult(
@@ -33,4 +34,5 @@ class GammaGoodsScraper(BaseScraper):
             in_stock=stock == "in stock",
             title=title,
             external_id=sku or None,
+            image_url=str(img["src"]).strip() if img is not None and img.get("src") else None,
         )

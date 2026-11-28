@@ -10,6 +10,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatMoney } from "@/lib/format";
+import { ProductImage } from "@/components/products/ProductImage";
 import { PriceDisplay } from "./PriceDisplay";
 import { cn } from "@/lib/utils";
 import { ScrapeStatusBadge } from "./ScrapeStatusBadge";
@@ -88,20 +89,25 @@ export function WatchTable({ items, sort, onSort }: Props) {
               )}
             >
               <TableCell className="max-w-[18rem]">
-                <Link
-                  to={`/products/${w.product_id}`}
-                  className="block truncate font-medium text-foreground hover:underline"
-                >
-                  {w.product.title}
-                </Link>
-                <a
-                  href={w.product.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
-                >
-                  {w.retailer.name}
-                </a>
+                <div className="flex items-center gap-3">
+                  <ProductImage src={w.product.image_url} alt="" size="sm" />
+                  <div className="min-w-0">
+                    <Link
+                      to={`/products/${w.product_id}`}
+                      className="block truncate font-medium text-foreground hover:underline"
+                    >
+                      {w.product.title}
+                    </Link>
+                    <a
+                      href={w.product.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
+                    >
+                      {w.retailer.name}
+                    </a>
+                  </div>
+                </div>
               </TableCell>
               <TableCell className="whitespace-nowrap text-right">
                 <PriceDisplay

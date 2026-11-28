@@ -1,11 +1,18 @@
 import json
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from bs4 import BeautifulSoup
 
-from app.scrapers.base import CENT, BaseScraper, ParseError, ScrapeResult
+from app.scrapers.base import (
+    CENT,
+    BaseScraper,
+    ParseError,
+    ScrapeResult,
+    normalize_image_url,
+)
 from app.scrapers.structured_data import json_ld_products
 from app.services.fetcher import FetchResponse, fetch
 
@@ -64,7 +71,8 @@ class ShopifyScraper(BaseScraper):
             api_url, domain=domain, rate_limit_seconds=rate_limit_seconds, expect="json"
         )
         wanted = parse_qs(parts.query).get("variant", [None])[0]
-        return self.parse_product_json(response.text, variant=wanted)
+        result = self.parse_product_json(response.text, variant=wanted)
+        return replace(result, image_url=normalize_image_url(result.image_url, api_url))
 
     def parse_product_json(self, body: str, *, variant: str | None = None) -> ScrapeResult:
         try:
@@ -105,7 +113,24 @@ class ShopifyScraper(BaseScraper):
             title=title.strip(),
             external_id=str(external_id).strip() if external_id else None,
             currency=None,  # the .js endpoint publishes no currency
+            image_url=_image(picked, data),
         )
+
+
+def _image_value(value: Any) -> str | None:
+    """A string URL, or the `src` of an image object (the .json shape)."""
+    if isinstance(value, dict):
+        value = value.get("src")
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _image(variant: dict, product: dict) -> str | None:
+    """The variant's featured image, else the product's featured image or first image."""
+    candidates = [variant.get("featured_image"), product.get("featured_image")]
+    images = product.get("images")
+    if isinstance(images, list) and images:
+        candidates.append(images[0])
+    return next((u for u in map(_image_value, candidates) if u), None)
 
 
 def _available(variant: dict) -> bool | None:

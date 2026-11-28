@@ -1,9 +1,9 @@
 import re
 from abc import ABC
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from app.services.fetcher import fetch
 
@@ -44,6 +44,7 @@ class ScrapeResult:
     title: str
     external_id: str | None
     currency: str | None = "USD"  # None = unspecified dollars (a "$" price, no currency code)
+    image_url: str | None = None  # absolute http(s) URL of the product image, if published
 
 
 def parse_price(raw: object) -> Decimal:
@@ -58,6 +59,25 @@ def parse_price(raw: object) -> Decimal:
     if not value.is_finite() or value < 0:
         raise ParseError(f"Invalid price: {raw!r}", code="no_price")
     return value.quantize(CENT)
+
+
+MAX_IMAGE_URL_LENGTH = 2048
+
+
+def normalize_image_url(raw: object, page_url: str) -> str | None:
+    """Resolve a (possibly relative or protocol-relative) image URL against the page URL.
+    Returns None unless the result is an http(s) URL of at most 2,048 characters."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        resolved = urljoin(page_url, raw.strip())
+        parts = urlsplit(resolved)
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not host:
+        return None
+    return resolved if len(resolved) <= MAX_IMAGE_URL_LENGTH else None
 
 
 def host_matches(url: str, domain: str) -> bool:
@@ -95,7 +115,8 @@ class BaseScraper(ABC):
         """Fetch the page politely and parse it; API/JSON strategies override this.
         Raises FetchError, ParseError or UnsupportedURLError."""
         response = fetch(url, domain=domain, rate_limit_seconds=rate_limit_seconds, expect="html")
-        return self.parse(response.text)
+        result = self.parse(response.text)
+        return replace(result, image_url=normalize_image_url(result.image_url, response.url))
 
     def parse(self, html: str) -> ScrapeResult:
         """Parse product HTML; raise ParseError on missing or invalid data."""

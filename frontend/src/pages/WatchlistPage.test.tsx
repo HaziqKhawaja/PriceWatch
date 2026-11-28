@@ -39,6 +39,7 @@ function watch(
       currency: "USD",
       current_price: "39.99",
       in_stock: true,
+      image_url: "/api/v1/images/tok.en",
       ...OK_SCRAPE,
     },
     target_price: "35.00",
@@ -76,6 +77,7 @@ const lamp = watch(2, "Bright Lamp", {
     currency: "USD",
     current_price: null,
     in_stock: null,
+    image_url: null,
     ...OK_SCRAPE,
   },
   trend: { days: 30, points: [], pct_change: null, is_all_time_low: null },
@@ -88,6 +90,7 @@ const chair = watch(3, "Cozy Chair", {
     currency: "USD",
     current_price: "100.00",
     in_stock: false,
+    image_url: null,
     ...OK_SCRAPE,
   },
   trend: { days: 30, points: [], pct_change: 3, is_all_time_low: null },
@@ -141,6 +144,7 @@ describe("WatchlistPage scrape state", () => {
         currency: "USD",
         current_price: "20.00",
         in_stock: null,
+        image_url: null,
         scrape_status: "blocked",
         scrape_error_code: "blocked",
         scrape_error: "Store returned 403",
@@ -184,6 +188,20 @@ describe("WatchlistPage", () => {
     // mobile cards rendered too
     const cards = within(screen.getByRole("list", { name: "Watchlist" }));
     expect(cards.getAllByRole("listitem")).toHaveLength(3);
+  });
+
+  it("renders thumbnails or placeholders in rows and cards", async () => {
+    serve([kettle, lamp]);
+    renderPage();
+    await within(await screen.findByRole("table")).findByText("Acme Kettle");
+    for (const root of [table(), screen.getByRole("list", { name: "Watchlist" })]) {
+      const imgs = root.querySelectorAll("img");
+      expect(imgs).toHaveLength(1);
+      expect(imgs[0]).toHaveAttribute("src", "/api/v1/images/tok.en");
+      expect(
+        root.querySelectorAll('[data-testid="product-image-placeholder"]'),
+      ).toHaveLength(1);
+    }
   });
 
   it("orders by default and toggles sorting with aria-sort", async () => {

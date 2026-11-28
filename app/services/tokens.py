@@ -14,6 +14,7 @@ from app.models import User
 ALGORITHM = "HS256"
 VERIFY_AUD = "pricewatch:verify-email"
 UNSUBSCRIBE_AUD = "pricewatch:unsubscribe"
+IMAGE_AUD = "pricewatch:image"
 VERIFY_TTL = timedelta(hours=24)
 
 
@@ -67,3 +68,15 @@ def read_unsubscribe_token(token: str) -> int:
         return int(claims["sub"])
     except ValueError:
         raise InvalidToken("bad subject") from None
+
+
+def create_image_token(url: str) -> str:
+    return _encode({"u": url, "aud": IMAGE_AUD})
+
+
+def read_image_token(token: str) -> str:
+    claims = _decode(token, IMAGE_AUD, ["u", "aud"])
+    url = claims["u"]
+    if not isinstance(url, str) or not url:
+        raise InvalidToken("bad url")
+    return url

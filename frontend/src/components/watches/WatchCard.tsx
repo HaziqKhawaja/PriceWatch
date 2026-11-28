@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import type { WatchSummary } from "@/api/queries/watches";
 import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { ProductImage } from "@/components/products/ProductImage";
 import { PriceDisplay } from "./PriceDisplay";
 import { StatusBadges } from "./StatusBadges";
 import { ScrapeStatusBadge } from "./ScrapeStatusBadge";
@@ -22,21 +23,24 @@ export function WatchCard({ watch: w }: { watch: WatchSummary }) {
       )}
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <Link
-            to={`/products/${w.product_id}`}
-            className="block truncate font-medium text-foreground hover:underline"
-          >
-            {w.product.title}
-          </Link>
-          <a
-            href={w.product.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs text-muted-foreground hover:text-foreground hover:underline"
-          >
-            {w.retailer.name}
-          </a>
+        <div className="flex min-w-0 items-center gap-3">
+          <ProductImage src={w.product.image_url} alt="" size="md" />
+          <div className="min-w-0">
+            <Link
+              to={`/products/${w.product_id}`}
+              className="block truncate font-medium text-foreground hover:underline"
+            >
+              {w.product.title}
+            </Link>
+            <a
+              href={w.product.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+            >
+              {w.retailer.name}
+            </a>
+          </div>
         </div>
         <WatchRowMenu watch={w} />
       </div>

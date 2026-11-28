@@ -366,6 +366,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/images/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Image */
+        get: operations["get_image_api_v1_images__token__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -538,6 +555,8 @@ export interface components {
             current_price: string | null;
             /** In Stock */
             in_stock: boolean | null;
+            /** Image Url */
+            image_url: string | null;
             /** Last Scraped At */
             last_scraped_at: string | null;
             /**
@@ -577,6 +596,8 @@ export interface components {
             current_price: string | null;
             /** In Stock */
             in_stock: boolean | null;
+            /** Image Url */
+            image_url: string | null;
             /** Last Scraped At */
             last_scraped_at: string | null;
             /**
@@ -821,6 +842,8 @@ export interface components {
             current_price: string | null;
             /** In Stock */
             in_stock: boolean | null;
+            /** Image Url */
+            image_url: string | null;
             /**
              * Scrape Status
              * @enum {string}
@@ -1718,6 +1741,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnsubscribeResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_image_api_v1_images__token__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "image/*": unknown;
                 };
             };
             /** @description Validation Error */

@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     # Comma-separated hostnames exempt from the scraper's private-address block
     # (compose sets the three .mock aliases). Empty = no exemptions.
     SCRAPER_ALLOWED_HOSTS: str = ""
+    # Largest image body the /images proxy will fetch and relay (SPEC 19.6).
+    IMAGE_PROXY_MAX_BYTES: int = 5 * 1024 * 1024
     ROBOTS_CACHE_HOURS: int = 24
     BLOCK_COOLDOWN_DAYS: int = 7
     # Enables the Best Buy Products API strategy; empty = Best Buy URLs are rejected.

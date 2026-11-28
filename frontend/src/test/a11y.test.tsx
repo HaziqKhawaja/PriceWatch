@@ -39,7 +39,14 @@ function summary(id: number, title: string, over: Partial<WatchSummary> = {}) {
   return {
     id,
     product_id: id + 100,
-    product: { id: id + 100, title, url: "u", current_price: "39.99", in_stock: true },
+    product: {
+      id: id + 100,
+      title,
+      url: "u",
+      current_price: "39.99",
+      in_stock: true,
+      image_url: null,
+    },
     target_price: "35.00",
     notify_on_restock: true,
     notify_by_email: false,
@@ -88,6 +95,7 @@ const PRODUCT = {
   external_id: "1001",
   current_price: "105.76",
   in_stock: true,
+  image_url: "/api/v1/images/tok.en",
   last_scraped_at: "2026-11-27T08:00:00Z",
   created_at: "2026-11-01T00:00:00Z",
 };

@@ -9,6 +9,7 @@ PriceWatch is an e-commerce price and stock tracker built with FastAPI, SQLAlche
 - Retries with exponential backoff (1s, 2s, 4s), per-retailer rate limiting, and tracked scrape runs.
 - Pandas analytics: outlier filtering, daily resampling, 7/30-day moving averages, summary stats.
 - Alerts: price-below-target and restock notifications, stored in the DB and optionally delivered to a webhook or emailed (opt-in per watch, verified address only, over any SMTP provider).
+- Product images: scrapers capture each product's image (structured data, Shopify, `og:image`); the API only exposes a signed same-origin `/api/v1/images/<token>` path, served by an SSRF-guarded, size-capped, cached proxy.
 - CSV export of raw or normalized price history.
 - JWT authentication with `user` and `admin` roles: bearer tokens for API clients, httpOnly cookie sessions with CSRF protection and sliding renewal for the web app.
 - Web frontend: React + TypeScript dashboard with a watchlist, price-history charts, watch editing, and an alerts inbox.
@@ -147,6 +148,7 @@ Loaded from the environment (and `.env`) by `app/config.py`. Defaults below are 
 | `SCHEDULER_ENABLED` | `true` | Set `false` to disable the scheduler (tests and CI do) |
 | `SCRAPER_TIMEOUT_SECONDS` | `10` | HTTP timeout per scrape |
 | `SCRAPER_MAX_RETRIES` | `3` | Retries on network errors and 5xx |
+| `IMAGE_PROXY_MAX_BYTES` | `5242880` | Largest product image the `/api/v1/images/{token}` proxy will relay |
 | `ADMIN_EMAIL` | unset | Admin seeded at startup (skipped if unset) |
 | `ADMIN_PASSWORD` | unset | Password for the seeded admin |
 | `LOG_LEVEL` | `INFO` | Log level |
