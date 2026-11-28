@@ -1410,7 +1410,7 @@ A verify token is valid only while `email` still matches the user's current addr
 
 - Besides pasting a single product URL, a user can paste **any page of a store** (homepage, category, collection or search results). PriceWatch lists the products it finds there in a grid, and the user picks which ones to watch.
 - **Layered discovery** (19.4). Try Shopify's `products.json` first, then structured data on the page (JSON-LD `ItemList`/`Product` and microdata), then `sitemap.xml`. The first layer that returns any products wins. If none do, the user sees an empty state.
-- **Synchronous and capped.** One request runs with a **15-second budget** and returns at most **60 products**. There are no jobs and no polling.
+- **Synchronous and capped.** One request runs with a **20-second budget** and returns at most **60 products**. There are no jobs and no polling.
 - **Fail fast** on sites we can't use. Unsupported retailers (Amazon, Best Buy without a key), retailers in a block cooldown, and input URLs disallowed by robots.txt return the existing 16.7 errors before any discovery fetches.
 - **Seeded bulk add.** Selected products are created from the data discovery already fetched: title, price, stock and image become the first snapshot. Selection never triggers per-product scrapes, and the normal scheduler takes over afterwards.
 - **The server keeps discovery results.** Bulk add refers to a cached discovery by id. The client never sends titles or prices, so it can't seed made-up data.
@@ -1487,7 +1487,7 @@ New router: `app/api/routes/discovery.py`.
 
 ### 19.4 Discovery pipeline (`app/services/discovery.py`)
 
-All fetches go through the existing `fetch()`, so they get the polite User-Agent, the per-domain `DomainRateLimiter`, block detection, and the SSRF-safe pinned adapter. A single `Deadline` (15 s) is checked before every fetch. When it runs out, the pipeline returns what it has.
+All fetches go through the existing `fetch()`, so they get the polite User-Agent, the per-domain `DomainRateLimiter`, block detection, and the SSRF-safe pinned adapter. A single `Deadline` (20 s) is checked before every fetch. When it runs out, the pipeline returns what it has.
 
 1. **Preflight.** Validate and normalize the URL. Look up the retailer: if it exists, run `_check_retailer_usable`. If not, use `NEW_RETAILER_RATE_LIMIT_SECONDS`. Bound scrapers that need API keys (Amazon, Best Buy) are rejected. Check robots.txt for the input URL. Discovery **does not create a `Retailer` row**; bulk add does (19.5).
 2. **Fetch the input page** (HTML). This is the only fetch whose failure produces a 502.
@@ -1542,7 +1542,7 @@ The first of layers 3–5 that returns at least one item decides `strategy`. Lat
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DISCOVERY_BUDGET_SECONDS` | `15` | Deadline per discovery. |
+| `DISCOVERY_BUDGET_SECONDS` | `20` | Deadline per discovery. |
 | `DISCOVERY_MAX_ITEMS` | `60` | Cap per discovery and per bulk add. |
 | `DISCOVERY_CACHE_MINUTES` | `15` | Result lifetime. |
 | `DISCOVERY_RATE_LIMIT_PER_HOUR` | `10` | Per user. |
@@ -1580,7 +1580,7 @@ See FRONTEND_SPEC 7.3 (Add Product dialog, "Browse a website" tab) and 7.2/7.4 (
 
 ### 19.10 Known limitations and risks
 
-- **Sitemap discovery is thin on new domains.** Enrichment respects the per-domain rate limit (5 s for a new retailer), so a 15-second budget enriches about 2–3 products. The UI says "Showing N of M found". Shopify and structured-data pages aren't affected.
+- **Sitemap discovery is thin on new domains.** Enrichment respects the per-domain rate limit (5 s for a new retailer), so a 20-second budget enriches about 3–4 products. The UI says "Showing N of M found". Shopify and structured-data pages aren't affected.
 - Pages that render their product grid with client-side JavaScript and publish no structured data or sitemap return nothing. Headless rendering is out of scope.
 - The seed uses discovery-time data. A listing page's price can lag the product page by up to one scrape interval.
 - The cache and limiters live in memory: a restart clears them, and they assume one worker.
