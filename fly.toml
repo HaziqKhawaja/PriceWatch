@@ -3,7 +3,7 @@
 # scheduler must run once, and the auth rate limits are in memory.
 
 # Must be globally unique. If you change it, update the rewrite in frontend/vercel.json too.
-app = "pricewatch-api"
+app = "pricewatch-api-prod"
 primary_region = "yyz"
 
 [build]

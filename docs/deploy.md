@@ -27,7 +27,7 @@ Neon suspends idle compute, so the first request after a quiet period can be slo
 From the repo root:
 
 ```sh
-fly launch --no-deploy --copy-config      # keep the existing fly.toml
+fly apps create pricewatch-api-prod       # name must match `app` in fly.toml
 fly secrets set \
   JWT_SECRET="$(openssl rand -hex 32)" \
   DATABASE_URL='postgresql+psycopg://...?sslmode=require' \
@@ -40,7 +40,7 @@ fly status
 curl https://<app>.fly.dev/health
 ```
 
-The app name in `fly.toml` (`pricewatch-api`) must be globally unique. If `fly launch` makes you pick another, update the rewrite destination in `frontend/vercel.json` to match.
+App names are global across Fly (`pricewatch-api` was already taken). If you pick another name, change `app` in `fly.toml` and the rewrite destination in `frontend/vercel.json` to match. Using `fly apps create` rather than `fly launch` keeps the committed `fly.toml` unchanged.
 
 In production the API refuses to start if the settings are unsafe (short or default `JWT_SECRET`, non-secure cookies, weak admin password, the compose default database URL, scraper or webhook host exemptions). `fly logs` lists every problem.
 
