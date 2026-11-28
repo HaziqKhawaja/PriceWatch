@@ -1403,3 +1403,193 @@ A verify token is valid only while `email` still matches the user's current addr
 ### 18.10 Milestone
 
 **E1 — Email alerts.** Everything above, plus updates to `.env.example`, the README (feature list, configuration table, removing "no email alerts" from the limitations), `docs/deploy.md` (SMTP secrets and setting `APP_BASE_URL` to the Vercel URL) and FRONTEND_SPEC 7.5/7.6. Done when tests and lint pass for backend and frontend and the 18.8 live check passes.
+
+## 19. Website Product Discovery
+
+### 19.1 Goals and decisions
+
+- Besides pasting a single product URL, a user can paste **any page of a store** (homepage, category, collection or search results). PriceWatch lists the products it finds there in a grid, and the user picks which ones to watch.
+- **Layered discovery** (19.4). Try Shopify's `products.json` first, then structured data on the page (JSON-LD `ItemList`/`Product` and microdata), then `sitemap.xml`. The first layer that returns any products wins. If none do, the user sees an empty state.
+- **Synchronous and capped.** One request runs with a **15-second budget** and returns at most **60 products**. There are no jobs and no polling.
+- **Fail fast** on sites we can't use. Unsupported retailers (Amazon, Best Buy without a key), retailers in a block cooldown, and input URLs disallowed by robots.txt return the existing 16.7 errors before any discovery fetches.
+- **Seeded bulk add.** Selected products are created from the data discovery already fetched: title, price, stock and image become the first snapshot. Selection never triggers per-product scrapes, and the normal scheduler takes over afterwards.
+- **The server keeps discovery results.** Bulk add refers to a cached discovery by id. The client never sends titles or prices, so it can't seed made-up data.
+- **Product images** are stored on every product (scraped or discovered) and served through a **signed image proxy** (19.6). The CSP stays `img-src 'self' data:`, and retailer hotlink protection doesn't break images.
+- **Variants:** a product whose variants have different prices shows one card with a price range and a variant picker. It can't be selected until the user picks a variant (19.5).
+
+### 19.2 Data model (migration `0006`)
+
+| Table | Column | Type | Notes |
+|---|---|---|---|
+| products | image_url | text | NULL. The retailer's absolute `http(s)` image URL, max 2,048 characters. Never sent to clients as-is (see 19.6). |
+
+`ScrapeResult` gains `image_url: str | None = None`. Each successful scrape updates `products.image_url` when the scraper returns one. A missing image keeps the last known value rather than clearing it.
+
+Image extraction:
+- **Structured data:** `Product.image`, which may be a string, a list (take the first entry) or an `ImageObject` (use its `url`/`contentUrl`).
+- **Shopify:** the chosen variant's `featured_image`, falling back to the product's first image. Protocol-relative `//cdn.shopify.com/...` URLs get `https:`.
+- **Generic fallback:** `<meta property="og:image">`.
+- **Walmart/Target:** whatever their structured data provides.
+- Relative URLs are resolved against the page URL. Anything that isn't `http(s)` after that (`data:`, `javascript:`) is dropped.
+
+### 19.3 API
+
+New router: `app/api/routes/discovery.py`.
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| POST | `/discover` | user (CSRF) | Body `{"url": str}`. Runs discovery and returns `DiscoveryRead`. |
+| POST | `/discover/{discovery_id}/add` | user (CSRF) | Body `{"items": [{"key": str, "variant_id": str \| null}]}`, 1–60 items. Bulk add (19.5). |
+| GET | `/images/{token}` | public | Signed image proxy (19.6). |
+
+**`DiscoveryRead`**
+
+```json
+{
+  "discovery_id": "b7f3…",          // opaque, 128-bit random, url-safe
+  "source_url": "https://shop.example/collections/shoes",
+  "domain": "shop.example",
+  "strategy": "shopify" | "structured_data" | "sitemap",
+  "total_found": 300,               // candidates seen before the cap and budget
+  "truncated": true,                // total_found > len(items)
+  "expires_at": "2026-11-28T18:15:00Z",
+  "items": [DiscoveredItem]
+}
+```
+
+**`DiscoveredItem`**
+
+| Field | Type | Notes |
+|---|---|---|
+| key | str | Stable within this discovery (index-based, e.g. `"i12"`). |
+| url | str | Normalized and tracking-stripped, as 16.x does for single add. |
+| title | str | |
+| image_url | str \| null | A proxied, signed path (`/api/v1/images/…`), or null. |
+| price | decimal \| null | The lowest variant price. Null when unknown; such items are shown but can't be selected (19.5). |
+| price_max | decimal \| null | Set only when variant prices differ. |
+| currency | `USD` \| `CAD` | Resolved as in 16.4. Items in other currencies are dropped. |
+| in_stock | bool \| null | |
+| variants | `[{id, title, price, in_stock}]` \| null | Present only when variant prices differ. |
+| watching | bool | The user already watches this URL (or, for variant products, any `?variant=` URL of it). |
+| product_id | int \| null | The existing product id when `watching`, so the card can link to it. |
+
+**`/discover` responses**
+
+| Status | When |
+|---|---|
+| 200 | Discovery ran. `items` may be empty: the UI then shows "We couldn't find products on that page. Try a category page, or add a product URL directly." |
+| 400 | 16.7 codes: `unsupported_retailer`/`api_key_required`, `disallowed_by_robots`, `blocked` (cooldown), `unsupported_currency` (the whole store prices in another currency). |
+| 422 | Not an absolute `http(s)` URL (`invalid_url`), or the URL fails `check_outbound_url` (`unsafe_url`). |
+| 429 | More than **10 discoveries per user per hour** (a `SlidingWindowLimiter` in memory, as in 17.3). `Retry-After` is set. Cache hits don't count. |
+| 502 | The input page itself couldn't be fetched (`fetch_failed`). Failures in later layers just move on to the next layer. |
+
+**Cache.** Results live in memory for **15 minutes**, keyed by `discovery_id`, with a second index on `(user_id, normalized_url)`. Re-submitting the same URL within the window returns the cached result instantly and doesn't count toward the rate limit. `watching` is recomputed on every response. The cache is bounded (LRU, 500 entries) and is per process, which is fine with the single uvicorn worker (17.5).
+
+### 19.4 Discovery pipeline (`app/services/discovery.py`)
+
+All fetches go through the existing `fetch()`, so they get the polite User-Agent, the per-domain `DomainRateLimiter`, block detection, and the SSRF-safe pinned adapter. A single `Deadline` (15 s) is checked before every fetch. When it runs out, the pipeline returns what it has.
+
+1. **Preflight.** Validate and normalize the URL. Look up the retailer: if it exists, run `_check_retailer_usable`. If not, use `NEW_RETAILER_RATE_LIMIT_SECONDS`. Bound scrapers that need API keys (Amazon, Best Buy) are rejected. Check robots.txt for the input URL. Discovery **does not create a `Retailer` row**; bulk add does (19.5).
+2. **Fetch the input page** (HTML). This is the only fetch whose failure produces a 502.
+3. **Shopify layer.** Runs if `looks_like_shopify(page)`. Fetch `<origin>/collections/<handle>/products.json?limit=60` when the path is under `/collections/<handle>`, otherwise `<origin>/products.json?limit=60`, subject to robots.txt. Map each product as follows: url `<origin>/products/<handle>`, the first image, and variants (price and `available`). The store currency comes from `page_currency(page)`.
+4. **Structured-data layer.** Parse every JSON-LD block and microdata scope on the page:
+   - `Product` nodes with a URL become items.
+   - `ItemList.itemListElement` entries (a `ListItem` with an `item` Product or a bare `url`) become items or URL-only candidates.
+   Products without a URL are skipped. A page that is itself a single product page (exactly one `Product`, and its URL is the input) gives a one-item result.
+5. **Sitemap layer.** Read the `Sitemap:` lines from the cached robots.txt, else `<origin>/sitemap.xml`. In a sitemap index, prefer child sitemaps whose URL contains `product`, and read at most 3 children. Keep same-host URLs that match common product patterns (`/products/`, `/product/`, `/p/`, `/dp/`, `/ip/`), with a cap of 500 candidates. `defusedxml` parses the XML and gzip is supported. Each sitemap is capped at 5 MB.
+6. **Enrichment.** URL-only candidates (from layer 4 `ItemList` or layer 5) are fetched in sitemap/list order and parsed with the existing scraper chain (`detect` for new domains, the retailer's scraper for known ones) until the deadline or 60 items. Candidates that fail to parse are skipped. Items without a title are dropped. Items without a price are kept with `price: null`.
+7. **Finish.** De-duplicate by normalized URL. Drop unsupported currencies. Cap at 60. Sign image URLs. Compute `watching`. Store the result in the cache.
+
+The first of layers 3–5 that returns at least one item decides `strategy`. Later layers don't run.
+
+### 19.5 Bulk add (`POST /discover/{id}/add`)
+
+- `404` "These results have expired. Browse the page again." when the discovery doesn't exist, has expired, or belongs to another user. The same response covers all three, so the endpoint reveals nothing.
+- `422` for an unknown `key`, more than 60 items, a missing `variant_id` on a variant product, or a `variant_id` that isn't one of the item's variants.
+- For each item, in one transaction per item, so one failure never rolls back the others:
+  - **Variant URL:** `<url>?variant=<id>`, which the Shopify scraper already honours. The variant's price and stock are used for the seed.
+  - **Existing product** with this URL: create the watch if missing. Otherwise the result is `already_watching`.
+  - **New product:** create the `Retailer` if needed (as `_scrape_new` does, `scraper_key` from the strategy: `shopify` or `generic`). Then create the `Product` with the discovered title, price, stock, currency and `image_url`, `last_scraped_at = discovered_at`, `next_scrape_at` from `next_scrape_time`, and one `PriceSnapshot` (`scraped_at = discovered_at`). Finally create the `Watch` with default settings.
+  - Items with `price: null` aren't seeded. They fall back to the single-add path (`add_product_for_user`, a live scrape), at most 5 per request. Any beyond that fail with `price_unknown`, "Add this one from its product URL".
+- Response `200`:
+
+```json
+{
+  "added": [ProductWithWatch],
+  "already_watching": [ProductWithWatch],
+  "failed": [{"key": "i7", "code": "…", "message": "…"}]
+}
+```
+
+- Watches created this way have no target price. Alerts work as they do for single add once the user sets one.
+- The add itself isn't rate-limited beyond the 60-item cap. It needs a cached discovery, and creating that is rate-limited.
+
+### 19.6 Image proxy (`app/api/routes/images.py`, `app/services/images.py`)
+
+- **Tokens.** `sign_image_url(url)` returns an HS256 JWT with `aud=pricewatch:image` and `u=<retailer image URL>`, and no expiry, so browsers and CDNs can cache it. It's signed with `JWT_SECRET`. The audience means it can't pass as a session token (same test as 18.4). `ProductRead`, `WatchSummaryRead` and `DiscoveredItem` expose only `"/api/v1/images/<token>"`.
+- **`GET /images/{token}`:**
+  - `404` for a bad token.
+  - Re-run `check_outbound_url` and fetch through the pinned adapter with the polite User-Agent, a 5 s timeout and **no robots check**, because images sit on CDNs and aren't crawling.
+  - Follow at most 3 redirects, re-checking each one.
+  - Accept only `image/jpeg`, `image/png`, `image/webp`, `image/gif` and `image/avif`, decided by the response `Content-Type`. **SVG is rejected** (it can carry script).
+  - Cap the stream at 5 MB.
+  - Respond with the bytes and that content type, plus `Cache-Control: public, max-age=86400, immutable`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Content-Disposition: inline`.
+  - On any upstream failure return `502` with an empty body. The frontend shows a placeholder.
+- **In-memory LRU** of recent image bodies (100 MB total) so a grid of 60 doesn't re-fetch on every open.
+- The proxy is public: `<img>` loads work without the CSRF header, and the signature is the credential. It can only fetch URLs the server itself signed, so it isn't an open proxy.
+
+### 19.7 Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DISCOVERY_BUDGET_SECONDS` | `15` | Deadline per discovery. |
+| `DISCOVERY_MAX_ITEMS` | `60` | Cap per discovery and per bulk add. |
+| `DISCOVERY_CACHE_MINUTES` | `15` | Result lifetime. |
+| `DISCOVERY_RATE_LIMIT_PER_HOUR` | `10` | Per user. |
+| `IMAGE_PROXY_MAX_BYTES` | `5242880` | |
+
+### 19.8 Frontend
+
+See FRONTEND_SPEC 7.3 (Add Product dialog, "Browse a website" tab) and 7.2/7.4 (product images). Types are regenerated with `make fe-types`.
+
+### 19.9 Testing
+
+- **Unit:**
+  - Image extraction for each scraper shape (string, list, `ImageObject`, Shopify variant/product, og:image, relative and protocol-relative URLs, `data:` dropped).
+  - Each discovery layer against fixture HTML/JSON/XML: Shopify collection and storefront, JSON-LD `ItemList` with full and URL-only entries, microdata, a sitemap index with gzip children, an oversized sitemap.
+  - Layer ordering and short-circuiting. The deadline stops enrichment (fake clock).
+  - De-duplication, the currency filter, the cap.
+  - Cache hit and expiry, and that cache hits don't count toward the limiter.
+  - Image tokens: an access token is rejected as an image token and vice versa.
+  - Proxy content-type allowlist, SVG rejection, size cap, redirect re-check against private IPs.
+  - Migration up and down.
+- **API:**
+  - `/discover`: 200 with items, 200 empty, 400 for each preflight code, 422, 429 with `Retry-After`, 502.
+  - Bulk add: seeded new product, existing product, already watching, variant required/invalid, `price_unknown` fallback and overflow, partial failure isolation, the expired/other-user 404.
+  - `image_url` appears on product, watch summary and discovery payloads.
+- **Mock retailers:**
+  - Listing pages (`/items` and `/stores/{key}/items`) gain JSON-LD `ItemList` markup and item images (static PNGs).
+  - One mock store gets a Shopify-shaped `/products.json` with multi-price variants.
+  - One mock store exposes only `sitemap.xml`.
+- **Frontend:** see FRONTEND_SPEC 11.
+- Coverage stays at or above 85%.
+- **Live:** on the compose stack:
+  1. Browse a mock listing page. Expect a grid with images and prices.
+  2. Select 5 products (including one variant pick) and add them. They appear in the watchlist with images and sparklines that grow after the next scrape.
+  3. Re-open the same URL. The cached result returns instantly, and the 5 cards show "Watching".
+
+### 19.10 Known limitations and risks
+
+- **Sitemap discovery is thin on new domains.** Enrichment respects the per-domain rate limit (5 s for a new retailer), so a 15-second budget enriches about 2–3 products. The UI says "Showing N of M found". Shopify and structured-data pages aren't affected.
+- Pages that render their product grid with client-side JavaScript and publish no structured data or sitemap return nothing. Headless rendering is out of scope.
+- The seed uses discovery-time data. A listing page's price can lag the product page by up to one scrape interval.
+- The cache and limiters live in memory: a restart clears them, and they assume one worker.
+- Image tokens never expire. Rotating `JWT_SECRET` breaks cached image URLs until the next API response re-signs them.
+
+### 19.11 Milestones
+
+**G1 — Product images.** Covers 19.2, 19.6, the `image_url` fields on product and watch-summary schemas, mock retailer images, and FRONTEND_SPEC 7.2/7.4 image changes. Done when tests and lint pass and existing mock products show images in the watchlist and on the product page in the compose stack.
+
+**G2 — Website discovery.** Covers 19.3–19.5 and 19.7, the mock retailer listing, Shopify and sitemap fixtures, FRONTEND_SPEC 7.3 "Browse a website", and README (feature list, configuration table, limitations). Done when tests and lint pass for backend and frontend and the 19.9 live check passes.
+
+The API contract (19.3 schemas) is fixed first, so backend and frontend work on G2 can run in parallel against `openapi.json`.

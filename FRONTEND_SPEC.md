@@ -382,7 +382,7 @@ FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"l
 
 | Column | Content |
 |---|---|
-| Product | Title (links to `/products/:id`), with the retailer name muted underneath; the retailer name links to the product's page on the store (new tab, `rel="noopener noreferrer"`) |
+| Product | A 40×40 rounded thumbnail (`image_url`, `object-cover`, `loading="lazy"`; a neutral package-icon placeholder when null or when the image fails to load), then the title (links to `/products/:id`), with the retailer name muted underneath; the retailer name links to the product's page on the store (new tab, `rel="noopener noreferrer"`) |
 | Price | `current_price` as a headline price (see 8.6: `$39.99 CAD`), colored against the target; "—" if never scraped |
 | Target | `target_price` or "—" |
 | 30d | Sparkline (120×32), plus `pct_change` with ▲/▼ and color |
@@ -391,7 +391,7 @@ FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"l
 
    There is no Status column. A paused watch's row is dimmed (cells at 50% opacity, the ⋯ menu stays full strength).
 
-   Below `md`, each watch is a card with the title, the linked retailer name, price, target, a full-width sparkline, and badges (stock, scrape status, **At target**, **Paused**, **Restock alerts**). The row menu becomes a card menu. A paused card is dimmed to 60% opacity.
+   Below `md`, each watch is a card with a 56×56 thumbnail (same placeholder rules), the title, the linked retailer name, price, target, a full-width sparkline, and badges (stock, scrape status, **At target**, **Paused**, **Restock alerts**). The row menu becomes a card menu. A paused card is dimmed to 60% opacity.
 
 4. **Pagination** below the table when `total > limit`.
 
@@ -416,6 +416,50 @@ FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"l
 | 422 | Inline field error ("Enter a full product URL starting with http:// or https://") |
 | 502 | Inline error "Couldn't fetch that product right now" with a Retry button |
 
+#### 7.3.1 "Browse a website" tab (SPEC 19)
+
+The dialog gets two tabs at the top: **Product URL** (everything above, unchanged) and **Browse a website**. The last-used tab is remembered for the session.
+
+**Step 1: enter a page.** One URL field ("Paste a store's homepage, category or search page") with the same http(s) validation. Submitting calls `POST /discover {url}`. While it's pending, the button reads "Finding products…" and the dialog widens to the grid size and shows a skeleton grid of 6 cards. Unlike single add, the dialog *can* be closed while pending; the request is simply ignored.
+
+**Step 2: grid.** The dialog widens to `max-w-5xl` and `h-[85vh]`, with three areas:
+- **Sticky header:**
+  - "N products from \<domain\>" (with "Showing N of M found" when `truncated`). A "← Different page" link goes back to step 1 and keeps the URL.
+  - A name **filter** box (client-side, case-insensitive substring).
+  - A **sort** select: Default order, Price low→high, Price high→low, Name A→Z. Items with a null price sort last.
+  - A **Select all** checkbox that applies to the currently filtered, selectable items. It shows the indeterminate state when only some are selected.
+- **Scrollable body:** a CSS grid with `grid-cols-1 sm:grid-cols-2 lg:grid-cols-3` and `gap-4`. Never more than 3 per row.
+- **Sticky footer:** "N selected", plus a primary **Add N to watchlist** button (disabled at 0) and Cancel.
+
+**Card** (whole card toggles selection; keyboard: focusable, Space/Enter toggles; `role="checkbox"` + `aria-checked`):
+- Square image area (`aspect-square`, `object-contain` on a muted background, lazy-loaded, placeholder icon on null/error).
+- A checkbox in the top-left corner of the image.
+- An external-link icon button in the top-right that opens `url` in a new tab (`rel="noopener noreferrer"`) and doesn't toggle selection.
+- Title, clamped to 2 lines, with the full title in the tooltip.
+- Price as a headline price (8.6). `price_max` shows a range ("$20.00–$35.00 CAD"). A null price shows "Price unavailable" in muted text.
+- **Variants:** a compact select ("Choose option") under the price, listing `title — price` with "(sold out)" where `in_stock === false`. Until a variant is picked, the card's checkbox is disabled with the tooltip "Choose an option first". Picking one auto-selects the card and replaces the range with that variant's price.
+- **Watching:** a `watching` card is dimmed and not selectable, shows a "Watching" badge, and its title links to `/products/:product_id` (in the same tab, closing the dialog).
+- **Null price:** the card stays selectable. Its badge reads "Checked when added" with the tooltip "We'll fetch the price from the product page."
+
+**Submit** calls `POST /discover/{id}/add` with the selected `{key, variant_id}` pairs. The footer button reads "Adding…" and the grid is inert while the request runs.
+
+| Outcome | Behavior |
+|---|---|
+| All added / already watching | Toast "Now watching N products", close the dialog, invalidate `["watches"]`, stay on the current page |
+| Some `failed` | Keep the dialog open. Added cards flip to "Watching". Failed cards stay selected with a red inline message (`message`). Toast "Added N, M couldn't be added" |
+| 404 (expired) | Inline banner "These results have expired." with a **Browse again** button that re-runs `/discover` for the same URL |
+| 422 | Inline banner with the server detail (it shouldn't happen from the UI) |
+
+**`/discover` errors** (step 1, inline under the field, same style as single add):
+- 400 shows `detail.message`.
+- 422 is a field error.
+- 429 shows "You've browsed a lot of stores recently. Try again in N minutes." (from `Retry-After`).
+- 502 shows "Couldn't load that page right now" with Retry.
+
+**Empty result** (200, no items): "We couldn't find products on that page. Try a category page, or add a product URL directly." The **Product URL** tab button is highlighted.
+
+**Queries:** `useDiscover()` and `useDiscoveryAdd()` mutations in `api/queries/discovery.ts`. Discovery results live in component state, not the query cache: the server cache is the source of truth.
+
 ### 7.4 Product detail (`/products/:productId`)
 
 **Data:** `GET /products/{id}`, `GET /products/{id}/trends?days=N`, `GET /products/{id}/history?limit=20`, and the user's watch for this product (found in `["watches", "all"]` by `product_id`).
@@ -423,6 +467,7 @@ FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"l
 **Layout**
 
 1. **Header:**
+   - A product image to the left of the title block (96×96 at ≥ `md`, 64×64 below, `object-contain` on a muted background, with a placeholder when null or on error). Clicking it does nothing.
    - The title, with the retailer name underneath as a link to the product's page on the store (new tab, `rel="noopener noreferrer"`). The domain is not shown.
    - **Price row**, which only ever holds three things: the current price as a headline price (large tabular numerals, `$39.99 CAD`, colored against the target; see 8.6), the stock badge, and "Last checked 2h ago" (absolute time in a tooltip).
    - **Labels and actions row**, below it:
@@ -597,6 +642,8 @@ Direction is never shown by color alone. Price changes always have a ▲/▼ gly
 | RequireAuth | Loading state; redirect when `me` returns 401 |
 | Watchlist | Rows render from summary; no Status column, paused rows dimmed; headline price suffix and target coloring; empty state; optimistic pause with rollback on error; mobile card layout at narrow width |
 | AddProductDialog | 201 navigates; 200 toast; 400/422/502 inline errors; dialog locked while pending |
+| Browse a website | Tab switch; skeleton while pending; 400/422/429/502 errors; empty state; grid uses at most 3 columns; filter and sort (nulls last); select-all scoped to filtered selectable items; variant gating; watching cards not selectable; external link doesn't toggle; keyboard toggling; full success closes and invalidates; partial failure keeps the dialog with inline errors; expired 404 → Browse again |
+| Images | Thumbnail renders from `image_url`; placeholder on null and on `error` event (watchlist row, card, product header, discovery card) |
 | ProductPage | Range tabs change the `days` param and URL; target line shown only with a target; < 2 points message; 404 state; CSV link hrefs |
 | EditWatchSheet | Sends only changed fields; clearing sends `null`; webhook 422 shown on field; delete confirm flow; create mode with 409 fallback |
 | Notifications | Unread count badge; polling toast when count rises (fake timers); mark read optimistic; tabs; webhook failure tooltip |
@@ -691,6 +738,8 @@ Each milestone is its own branch off `main` and merges before the next one start
 | F4 | Product detail | Header, range tabs, PriceChart with target line, stats cards, recent scrapes, CSV download | Chart matches `/trends` output for each range; CSV downloads with the cookie |
 | F5 | Watches & notifications | EditWatchSheet (edit/create/delete), notification bell + polling + toasts, inbox page, alert strip on home | Changing a target below the current price produces an alert that shows up in the bell within ~45s of the next scrape |
 | F6 | Hardening | Accessibility pass, empty/error/loading states audit, coverage to ≥ 80%, route-level code splitting (the bundle was 580 kB / 183 kB gzip as a single chunk at F2 and 1,086 kB / 326 kB by F5; after splitting, the initial chunk is 497 kB / 158 kB, with Recharts and the form stack loaded on demand), README frontend section, CSP verified in the prod image | All CI jobs green; Lighthouse accessibility ≥ 95 on the main pages |
+| G1 | Product images | §7.2/§7.4 image changes (SPEC 19, milestone G1) | Mock products show thumbnails in the watchlist and product header; placeholder on missing images; CSP unchanged |
+| G2 | Browse a website | §7.3.1 (SPEC 19, milestone G2) | Browsing a mock listing page shows the grid; adding a selection (including a variant) lands in the watchlist |
 
 ## 15. Future Work & Open Questions
 
@@ -702,7 +751,6 @@ Each milestone is its own branch off `main` and merges before the next one start
 - Bound `/watches/summary` history loading (windowed snapshot query plus a SQL all-time `MIN`) once snapshot volume makes full-history loads slow.
 - SSE stream for notifications to replace polling.
 - Playwright end-to-end tests against the docker-compose stack.
-- Product images (needs a scraper and schema change).
 - Moving-average overlay (`ma_7` / `ma_30`) and out-of-stock shading on the price chart. The data is already in `/trends`.
 - **Production deployment** (planned once the app is complete):
   - HTTPS termination in front of the prod nginx image, with `COOKIE_SECURE=true`, a real `JWT_SECRET`, and HSTS.
