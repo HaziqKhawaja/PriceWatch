@@ -1414,6 +1414,7 @@ A verify token is valid only while `email` still matches the user's current addr
 - **Fail fast** on sites we can't use. Unsupported retailers (Amazon, Best Buy without a key), retailers in a block cooldown, and input URLs disallowed by robots.txt return the existing 16.7 errors before any discovery fetches.
 - **Seeded bulk add.** Selected products are created from the data discovery already fetched: title, price, stock and image become the first snapshot. Selection never triggers per-product scrapes, and the normal scheduler takes over afterwards.
 - **The server keeps discovery results.** Bulk add refers to a cached discovery by id. The client never sends titles or prices, so it can't seed made-up data.
+- **Company-name suggestions** (19.11): typing a company name instead of a URL suggests that company's own store site. Marketplaces and unusable retailers are filtered out.
 - **Product images** are stored on every product (scraped or discovered) and served through a **signed image proxy** (19.6). The CSP stays `img-src 'self' data:`, and retailer hotlink protection doesn't break images.
 - **Variants:** a product whose variants have different prices shows one card with a price range and a variant picker. It can't be selected until the user picks a variant (19.5).
 
@@ -1586,10 +1587,81 @@ See FRONTEND_SPEC 7.3 (Add Product dialog, "Browse a website" tab) and 7.2/7.4 (
 - The cache and limiters live in memory: a restart clears them, and they assume one worker.
 - Image tokens never expire. Rotating `JWT_SECRET` breaks cached image URLs until the next API response re-signs them.
 
-### 19.11 Milestones
+### 19.11 Site suggestions (autocomplete)
+
+The "Browse a website" field also accepts a **company name**. Typing "anker" opens a dropdown under the field that suggests `anker.com`. Only sites PriceWatch could plausibly browse are listed. Picking one runs discovery on it, and discovery is the full eligibility check (robots.txt, unsupported retailer, finding products).
+
+**Endpoint.** `GET /discover/suggest?q=<text>` (user auth; GET, so no CSRF).
+- `q` is trimmed and must be 2–64 characters. Otherwise the response is `422`.
+- Input that looks like a URL or a bare domain (it contains `://`, or it matches `label.tld` with no spaces) returns an empty list. The frontend doesn't call the endpoint for that input anyway.
+
+```json
+{
+  "suggestions": [
+    {
+      "name": "Anker",
+      "domain": "anker.com",
+      "url": "https://anker.com/",
+      "logo_url": "/api/v1/images/…" | null,   // through the 19.6 proxy
+      "region": "US" | "CA" | null,
+      "source": "known" | "external"
+    }
+  ]
+}
+```
+
+At most 8 suggestions are returned.
+
+**Sources, in order:**
+1. **Known retailers.** These are the rows in the `retailers` table whose `name` or `domain` starts with `q`, case-insensitive, and that are usable. A retailer is not usable when its scraper needs an API key that isn't configured, when it's in a block cooldown, or when it's inactive. This list is queried live each time, which is cheap.
+2. **External provider.** `app/services/site_suggest.py` defines a small adapter interface, `suggest(query) -> list[ProviderHit(name, domain, logo_url)]`. It's selected by `SITE_SUGGEST_PROVIDER`:
+   - `none` (default): known retailers only.
+   - `clearout`: Clearout's company autocomplete.
+   - `logodev`: Logo.dev brand search, with `SITE_SUGGEST_API_KEY`.
+
+   The exact endpoints and auth are confirmed against each provider's current docs when this is built. The request sends **only the query text**, uses a generic User-Agent, and has a 2 s timeout. Requests go to the fixed provider host, outside the scraper fetch layer. If the provider fails or times out, the response has known retailers only and no error. Queries are not logged.
+
+**Eligibility filter** (applied to external hits):
+- **Never suggested:** marketplaces and resellers (`amazon.*`, `ebay.*`, `etsy.com`, `aliexpress.com`, `temu.com`, `shein.com`, `wish.com`, `alibaba.com`) and non-store domains (`facebook.com`, `instagram.com`, `x.com`, `twitter.com`, `tiktok.com`, `youtube.com`, `linkedin.com`, `wikipedia.org`, `reddit.com`, `pinterest.com`). The list lives in `MARKETPLACE_AND_SOCIAL_DOMAINS`, matched on the registrable domain. Amazon is already rejected as an unsupported retailer, but the denylist keeps it out regardless.
+- **Brand match:** a hit is kept only when the query is a prefix of the hit's name or of its domain's first label, ignoring case and non-alphanumerics. A provider that returns a multi-brand retailer for a brand query ("anker" → a big-box store) has that hit dropped. Typing "walmart" still suggests walmart.com.
+- **Usable:** a hit whose domain matches an existing retailer that isn't usable is dropped (same rules as source 1).
+- **Region:** `.ca` → `CA`, `.us` → `US`, generic TLDs (`.com`, `.shop`, `.store`, …) → `null`. Other country-code TLDs (`.co.uk`, `.de`, `.com.au`, …) are dropped, because only USD and CAD stores are supported (16.4).
+- Domains are normalized (lowercased, `www.` stripped) and de-duplicated by registrable domain. Known results come first. The list is capped at 8.
+
+**Caching and limits.**
+- External results are cached per normalized query for **24 hours** in an in-memory LRU of 2,000 entries. Usability filtering is re-applied when a cached result is served.
+- Each user is limited to **60 requests per minute** (`SlidingWindowLimiter`). Over the limit the response is `429` with `Retry-After`, and the UI just hides the dropdown. Cache hits count toward the limit too: the debounce keeps the call rate low.
+- Logos are signed with `create_image_token`, so they load through the G1 proxy and the CSP stays unchanged.
+
+**Configuration** (added to 19.7):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SITE_SUGGEST_PROVIDER` | `none` | `none`, `clearout` or `logodev`. |
+| `SITE_SUGGEST_API_KEY` | empty | Secret. Required by `logodev`, and by `clearout` if its plan requires it. Never logged. |
+| `SITE_SUGGEST_RATE_LIMIT_PER_MINUTE` | `60` | Per user. |
+| `SITE_SUGGEST_CACHE_HOURS` | `24` | |
+
+**Testing.**
+- Unit:
+  - Each provider adapter against recorded fixture JSON.
+  - Provider timeout and error fall back to known-only results.
+  - Denylist (including `amazon.ca`/`amazon.co.uk`), brand match (anker vs. a multi-brand retailer, walmart → walmart.com), region mapping and the ccTLD drop, de-duplication and ordering, the cap, URL-like queries returning an empty list.
+  - Cache hit and expiry, and that usability is re-checked on a cache hit.
+- API: 200, 422 for short and long queries, 429 with `Retry-After`. Known retailers in a cooldown or missing an API key are excluded. `logo_url` is in proxy form.
+- Live: with `SITE_SUGGEST_PROVIDER=none`, typing "shop" suggests the seeded `shopalpha.mock`.
+
+**Known limitations.**
+- Suggestion quality depends on the provider. With `none`, only stores someone has already added are suggested.
+- A suggestion isn't a promise that the site works. Discovery can still fail on pick, for example when robots.txt disallows it or no products are found, and the user sees the normal 19.3 error.
+- The denylist is maintained by hand.
+
+### 19.12 Milestones
 
 **G1 — Product images.** Covers 19.2, 19.6, the `image_url` fields on product and watch-summary schemas, mock retailer images, and FRONTEND_SPEC 7.2/7.4 image changes. Done when tests and lint pass and existing mock products show images in the watchlist and on the product page in the compose stack.
 
 **G2 — Website discovery.** Covers 19.3–19.5 and 19.7, the mock retailer listing, Shopify and sitemap fixtures, FRONTEND_SPEC 7.3 "Browse a website", and README (feature list, configuration table, limitations). Done when tests and lint pass for backend and frontend and the 19.9 live check passes.
+
+**G3 — Site suggestions.** Covers 19.11 and FRONTEND_SPEC 7.3.1 "Company name suggestions", plus `.env.example` and README updates. It depends on G1 (image proxy for logos) and G2 (the Browse tab). Done when tests and lint pass and the 19.11 live check passes.
 
 The API contract (19.3 schemas) is fixed first, so backend and frontend work on G2 can run in parallel against `openapi.json`.

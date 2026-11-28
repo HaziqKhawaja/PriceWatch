@@ -420,7 +420,25 @@ FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"l
 
 The dialog gets two tabs at the top: **Product URL** (everything above, unchanged) and **Browse a website**. The last-used tab is remembered for the session.
 
-**Step 1: enter a page.** One URL field ("Paste a store's homepage, category or search page") with the same http(s) validation. Submitting calls `POST /discover {url}`. While it's pending, the button reads "Finding products…" and the dialog widens to the grid size and shows a skeleton grid of 6 cards. Unlike single add, the dialog *can* be closed while pending; the request is simply ignored.
+**Step 1: enter a page.** One field with the placeholder "Store name or URL, e.g. anker or https://anker.com/collections/chargers". On submit:
+- A bare domain (`anker.com`, `shop.anker.com/collections/x`) is normalized to `https://…`.
+- Anything that's neither a URL nor a domain shows the error "Pick a store from the list or paste its URL". Submitting calls `POST /discover {url}`. While it's pending, the button reads "Finding products…" and the dialog widens to the grid size and shows a skeleton grid of 6 cards. Unlike single add, the dialog *can* be closed while pending; the request is simply ignored.
+
+**Company name suggestions** (SPEC 19.11). This is an ARIA combobox: the input has `role="combobox"`, `aria-expanded`, `aria-controls` pointing at a `role="listbox"`, and `aria-activedescendant`.
+- **When it queries:** once the text has at least 2 characters and doesn't look like a URL or domain, `GET /discover/suggest?q=` runs after a 250 ms debounce. It uses `useQuery(["site-suggest", q])` with `staleTime` 5 min and `placeholderData: keepPreviousData`.
+- **Dropdown:** a popover attached under the field, the same width, at most 8 rows, scrolling if needed.
+- **Each row:** a 24×24 logo (reusing `ProductImage` sizing rules, with a lucide `Globe` placeholder), the company name, the domain muted, and a small region tag ("CA" or "US") when `region` is set.
+- **States:**
+  - First load: a "Searching…" row.
+  - Empty result: "No matching stores. Paste the store's URL instead."
+  - Errors and 429: the dropdown closes silently.
+- **Keyboard:**
+  - ↑/↓ move the highlight, wrapping around.
+  - Enter picks the highlighted row. Without a highlight, Enter submits the typed text using the rules above.
+  - Esc closes the dropdown. Tab closes it without picking.
+  - Mouse hover highlights a row, and a click picks it.
+- **Picking a suggestion** fills the field with `url`, closes the dropdown and **submits immediately**, which runs discovery (the "check on pick").
+- When the field is cleared or holds a URL, the dropdown is closed and no query runs.
 
 **Step 2: grid.** The dialog widens to `max-w-5xl` and `h-[85vh]`, with three areas:
 - **Sticky header:**
@@ -642,6 +660,7 @@ Direction is never shown by color alone. Price changes always have a ▲/▼ gly
 | RequireAuth | Loading state; redirect when `me` returns 401 |
 | Watchlist | Rows render from summary; no Status column, paused rows dimmed; headline price suffix and target coloring; empty state; optimistic pause with rollback on error; mobile card layout at narrow width |
 | AddProductDialog | 201 navigates; 200 toast; 400/422/502 inline errors; dialog locked while pending |
+| Site suggestions | No query below 2 chars or for URL/domain input; debounce (fake timers); rows render name/domain/region/logo placeholder; keyboard ↑/↓/Enter/Esc; click picks and submits discovery with `url`; empty-state row; 429/error closes silently; bare-domain normalization; non-URL/non-domain submit error; combobox ARIA attributes |
 | Browse a website | Tab switch; skeleton while pending; 400/422/429/502 errors; empty state; grid uses at most 3 columns; filter and sort (nulls last); select-all scoped to filtered selectable items; variant gating; watching cards not selectable; external link doesn't toggle; keyboard toggling; full success closes and invalidates; partial failure keeps the dialog with inline errors; expired 404 → Browse again |
 | Images | Thumbnail renders from `image_url`; placeholder on null and on `error` event (watchlist row, card, product header, discovery card) |
 | ProductPage | Range tabs change the `days` param and URL; target line shown only with a target; < 2 points message; 404 state; CSV link hrefs |
@@ -740,6 +759,7 @@ Each milestone is its own branch off `main` and merges before the next one start
 | F6 | Hardening | Accessibility pass, empty/error/loading states audit, coverage to ≥ 80%, route-level code splitting (the bundle was 580 kB / 183 kB gzip as a single chunk at F2 and 1,086 kB / 326 kB by F5; after splitting, the initial chunk is 497 kB / 158 kB, with Recharts and the form stack loaded on demand), README frontend section, CSP verified in the prod image | All CI jobs green; Lighthouse accessibility ≥ 95 on the main pages |
 | G1 | Product images | §7.2/§7.4 image changes (SPEC 19, milestone G1) | Mock products show thumbnails in the watchlist and product header; placeholder on missing images; CSP unchanged |
 | G2 | Browse a website | §7.3.1 (SPEC 19, milestone G2) | Browsing a mock listing page shows the grid; adding a selection (including a variant) lands in the watchlist |
+| G3 | Site suggestions | §7.3.1 company name suggestions (SPEC 19.11, milestone G3) | Typing "shop" suggests the seeded mock store; picking it opens the grid |
 
 ## 15. Future Work & Open Questions
 
