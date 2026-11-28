@@ -20,6 +20,7 @@ PriceWatch is a REST API that tracks price and stock of products across retailer
 14. [Milestones](#14-milestones)
 15. [Future Work & Open Questions](#15-future-work--open-questions)
 16. [Real Retailer Scraping (v2)](#16-real-retailer-scraping-v2)
+17. [Production Deployment](#17-production-deployment)
 
 ---
 
@@ -1199,3 +1200,87 @@ Open questions:
 - Product status fields in the API; frontend status badges and add-dialog messages; admin unblock endpoint.
 - `docs/bot.md`, the README "Responsible scraping" section, `make check-url`, and `.env.example` updated with the 16.9 settings.
 - Live check: `make check-url` against at least one real Shopify store and one generic structured-data store returns a parsed price, and a robots-disallowed URL is rejected.
+
+---
+
+## 17. Production Deployment
+
+### 17.1 Topology
+
+```
+Browser ──HTTPS──▶ Vercel  <project>.vercel.app
+                     │  static Vite build (frontend/dist)
+                     │  rewrite /api/* ──HTTPS──▶ Fly.io  <app>.fly.dev
+                     │                              one machine: uvicorn + APScheduler
+                     │                              └─ TLS ─▶ Neon Postgres 16
+```
+
+- **Frontend on Vercel**, project root `frontend/`, framework preset Vite, output `dist`.
+- **Backend on Fly.io** from the existing `runtime` Docker target. Exactly **one machine**, always on: the in-process scheduler must run once and must not sleep (section 15).
+- **Postgres on Neon** (free tier), reached over TLS through `DATABASE_URL`. Use the **direct** connection string, not the `-pooler` one: one machine with a small SQLAlchemy pool needs no PgBouncer, and the direct connection avoids prepared-statement issues in transaction pooling mode. The URL takes the form `postgresql+psycopg://<user>:<password>@<endpoint>.neon.tech/<db>?sslmode=require`. Pick the Neon region closest to the Fly region. Neon suspends idle compute; `pool_pre_ping=True` (already set) discards dead connections, and the first query after a suspend pays a short cold start.
+- **Default domains** for now. Custom domains are future work and need only DNS plus a change to the Vercel rewrite target.
+- **Same-origin API.** The browser only talks to the Vercel origin. Vercel forwards `/api/*` to Fly, so the `pw_access`/`pw_csrf` cookies stay first-party (`SameSite=Lax`, host-only, `Secure`), and double-submit CSRF works as it does locally. No CORS configuration is added. The `fly.dev` URL is also reachable directly. That is acceptable because every route already requires auth and CSRF.
+
+### 17.2 Production mode (`APP_ENV`)
+
+New setting `APP_ENV` (`development` | `production`, default `development`). When `production`, settings are validated at startup. The process exits with a single message listing **every** problem if:
+
+- `JWT_SECRET` is shorter than 32 characters or is a known default (`dev-insecure-secret`, `change-me`).
+- `COOKIE_SECURE` is not `true`.
+- `ADMIN_PASSWORD` is set and is `change-me` or shorter than 12 characters.
+- `DATABASE_URL` is the compose default (host `db`, password `pricewatch`).
+- `SCRAPER_ALLOWED_HOSTS` or `WEBHOOK_ALLOWED_HOSTS` is non-empty (mock and local exemptions never apply in production).
+
+Also in production mode: `/docs`, `/redoc` and `/openapi.json` are disabled (`make openapi` is unaffected because it calls `app.openapi()` directly).
+
+### 17.3 Auth abuse protection
+
+- **Login:** at most 5 failed attempts per email per 15 minutes, and at most 20 attempts per client IP per 15 minutes. Beyond that, `429` with `Retry-After` and detail `"Too many login attempts"`. A successful login clears that email's failure count.
+- **Register:** at most 5 per client IP per hour, `429` as above.
+- **`REGISTRATION_ENABLED`** (default `true`; production launches with it on). When `false`, `POST /auth/register` returns `403` `"Registration is closed"`. The admin account is still seeded from `ADMIN_EMAIL`/`ADMIN_PASSWORD`.
+- Counters are in memory. That is correct only because production runs exactly one machine (17.1). Moving to several machines would require moving them to Postgres.
+- **Client IP** comes from `X-Forwarded-For` (uvicorn `--proxy-headers --forwarded-allow-ips='*'`, set in the entrypoint). Vercel overwrites that header with the real client IP. A client calling `fly.dev` directly can spoof it, which is why the per-email limit is the real brute-force guard.
+- **Frontend:** the login and register forms show the `429` message with the wait time rounded up to minutes. The register form shows "Registration is closed" on `403`.
+
+### 17.4 Vercel configuration (`frontend/vercel.json`)
+
+- Rewrites, in order: `/api/:path*` → `https://<fly-app>.fly.dev/api/:path*`, then `/(.*)` → `/index.html` (SPA fallback; Vercel serves existing static files before rewrites).
+- Headers on `/(.*)`: the same `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy` and `X-Frame-Options` as `nginx.conf`, plus `Strict-Transport-Security: max-age=63072000`.
+- `/assets/(.*)`: `Cache-Control: public, max-age=31536000, immutable`.
+- `npm run check:csp` also verifies the script hash in `vercel.json`, so nginx, Vercel and `csp-theme-hash.txt` can't drift.
+- `nginx.conf` and the `prod` image stay for the local production-like compose run.
+
+### 17.5 Fly configuration (`fly.toml`)
+
+- Build `Dockerfile`, target `runtime`; `internal_port = 8000`; `force_https = true`.
+- `auto_stop_machines = "off"`, `min_machines_running = 1`; first deploy uses `fly deploy --ha=false` (Fly otherwise creates two machines, which would run the scheduler twice).
+- `release_command = "alembic upgrade head"`: a failed migration aborts the deploy before the running machine is replaced. The entrypoint keeps its own `alembic upgrade head`, which is then a no-op.
+- HTTP health check on `GET /health`, every 15s.
+- VM `shared-cpu-1x`, 512 MB. Region chosen at launch (suggested `yyz`, Toronto, near both USD and CAD retailers).
+- Non-secret env in `fly.toml`: `APP_ENV=production`, `COOKIE_SECURE=true`, `LOG_LEVEL=INFO`. Secrets via `fly secrets set`: `JWT_SECRET`, `DATABASE_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, optional `BESTBUY_API_KEY`.
+
+### 17.6 Local production-like run
+
+`docker-compose.prod.yml` also switches `api` to the `runtime` target (no tests or dev tools in the image). It keeps `APP_ENV=development` and the mocks, because it runs over plain HTTP on localhost.
+
+### 17.7 Runbook (`docs/deploy.md`)
+
+Covers: one-time setup (create the Neon project and copy the direct connection string, `fly launch --no-deploy`, set secrets, `fly deploy --ha=false`, `fly scale count 1`, create the Vercel project with root `frontend/` and set the rewrite target), routine deploys (`fly deploy`, Vercel deploys on push to `main`), rollback (`fly releases` / `fly deploy --image`, Vercel "Promote" of a previous deployment), viewing logs, restoring a backup, and rotating `JWT_SECRET` (logs everyone out). It also covers a smoke-test checklist: health OK, log in as admin, add a real product, the scheduler logs a tick, and the response headers are present.
+
+### 17.8 Known limitations and risks
+
+- **Scraping from a datacenter IP.** Fly egress is still cloud IP space, so some retailers will block it. Under the 16.1 policy, products then go `blocked`. Proxies are out of scope.
+- **Single machine.** A deploy or host restart pauses the API and scheduler for under a minute. Missed ticks are caught up because scheduling uses `next_scrape_at`.
+- **Database limits.** Neon's free tier has storage and compute-hour caps and limited point-in-time restore. `price_snapshots` grows by one row per product every 6h, so storage will last a long time, but check usage in the Neon console. Moving to a paid plan or another provider is only a `DATABASE_URL` change.
+
+### 17.9 Milestones
+
+**D1 — Production hardening (verifiable locally).**
+- 17.2 production-mode validation and docs disabling; 17.3 rate limits, `REGISTRATION_ENABLED` and the frontend messages; proxy headers in the entrypoint.
+- `frontend/vercel.json`, the extended `check:csp`, `fly.toml`, the `docker-compose.prod.yml` change, `docs/deploy.md`, `.env.example` and the README deploy section.
+- CI: bump `actions/checkout` and `actions/setup-python` off Node 20.
+- Tests for every validation rule and limit; coverage stays at or above 85%. The local production-like stack runs, and the `runtime` image starts with `APP_ENV=production` and valid settings and refuses to start with invalid ones.
+
+**D2 — First deploy (live).**
+- The user creates the Neon project and runs `fly auth login` and `vercel login`. Then, following `docs/deploy.md`: create the app, set secrets, deploy the backend, create the Vercel project, deploy the frontend.
+- The 17.7 smoke test passes on the live URLs. `docs/deploy.md` is corrected for anything that differed in practice.
