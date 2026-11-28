@@ -14,11 +14,7 @@ The API must run as exactly one machine. The scheduler runs in-process and the l
 
 1. Create a project: Postgres 16, region nearest your Fly region (AWS us-east-2 for Fly `yyz`).
 2. Copy the **direct** connection string, not the one with `-pooler` in the host.
-3. Convert it to the SQLAlchemy form and keep `sslmode=require`:
-
-   ```
-   postgresql+psycopg://<user>:<password>@<endpoint>.neon.tech/<db>?sslmode=require
-   ```
+3. Use it as-is, including `sslmode=require`. The app rewrites a `postgres://` or `postgresql://` scheme to `postgresql+psycopg://` itself.
 
 Neon suspends idle compute, so the first request after a quiet period can be slow.
 
@@ -30,7 +26,7 @@ From the repo root:
 fly apps create pricewatch-api-prod       # name must match `app` in fly.toml
 fly secrets set \
   JWT_SECRET="$(openssl rand -hex 32)" \
-  DATABASE_URL='postgresql+psycopg://...?sslmode=require' \
+  DATABASE_URL='postgresql://...?sslmode=require' \
   ADMIN_EMAIL='you@example.com' \
   ADMIN_PASSWORD='a-long-unique-password'   # at least 12 characters
 # optional: fly secrets set BESTBUY_API_KEY=...

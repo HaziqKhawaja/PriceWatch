@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -48,6 +48,16 @@ class Settings(BaseSettings):
     # Comma-separated hostnames exempt from the webhook private-address block
     # (e.g. "host.docker.internal" for local testing). Empty = no exemptions.
     WEBHOOK_ALLOWED_HOSTS: str = ""
+
+    @field_validator("DATABASE_URL", "TEST_DATABASE_URL")
+    @classmethod
+    def _use_psycopg_driver(cls, url: str) -> str:
+        """Hosts like Neon hand out postgres:// or postgresql:// URLs, which SQLAlchemy
+        maps to psycopg2 (not installed); point them at psycopg 3 instead."""
+        for scheme in ("postgres://", "postgresql://"):
+            if url.startswith(scheme):
+                return "postgresql+psycopg://" + url[len(scheme) :]
+        return url
 
     @property
     def is_production(self) -> bool:

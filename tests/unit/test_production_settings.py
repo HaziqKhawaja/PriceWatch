@@ -80,3 +80,18 @@ def test_all_problems_listed_together():
 def test_docs_kwargs():
     assert _docs_kwargs(make()) == {"docs_url": None, "redoc_url": None, "openapi_url": None}
     assert _docs_kwargs(Settings(_env_file=None, APP_ENV="development")) == {}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "postgres://u:p@ep-x.neon.tech/db?sslmode=require",
+        "postgresql://u:p@ep-x.neon.tech/db?sslmode=require",
+        "postgresql+psycopg://u:p@ep-x.neon.tech/db?sslmode=require",
+    ],
+)
+def test_database_url_uses_psycopg_driver(raw):
+    s = Settings(_env_file=None, DATABASE_URL=raw, TEST_DATABASE_URL=raw)
+    expected = "postgresql+psycopg://u:p@ep-x.neon.tech/db?sslmode=require"
+    assert s.DATABASE_URL == expected
+    assert s.TEST_DATABASE_URL == expected
