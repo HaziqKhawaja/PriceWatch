@@ -14,6 +14,7 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.scheduler import shutdown_scheduler, start_scheduler
 from app.services.auth import set_session_cookies
+from app.services.site_suggest import RedactSuggestQuery
 
 logger = logging.getLogger("pricewatch")
 
@@ -25,6 +26,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         level=settings.LOG_LEVEL.upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    logging.getLogger("uvicorn.access").addFilter(RedactSuggestQuery())
     scheduler = start_scheduler()
     try:
         yield

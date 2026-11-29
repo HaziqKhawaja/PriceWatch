@@ -1,8 +1,9 @@
 """Website product discovery (SPEC 19.3)."""
 
 import math
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query, status
 
 from app.api.deps import CurrentUser, DbSession
 from app.models import Product, Watch
@@ -14,7 +15,9 @@ from app.schemas.discovery import (
     DiscoveryRead,
 )
 from app.schemas.product import ProductRead, ProductWithWatch
+from app.schemas.site_suggest import SiteSuggestRead
 from app.services import discovery as service
+from app.services import site_suggest
 from app.services.products import AddProductError
 
 router = APIRouter(prefix="/discover", tags=["discovery"])
@@ -37,6 +40,24 @@ def _with_watch(product: Product, watch: Watch) -> ProductWithWatch:
     return ProductWithWatch.model_validate(
         {**ProductRead.model_validate(product).model_dump(), "watch": watch}
     )
+
+
+@router.get("/suggest", response_model=SiteSuggestRead)
+def suggest_sites(
+    q: Annotated[str, Query(min_length=2, max_length=64)], db: DbSession, user: CurrentUser
+):
+    """Company-name store suggestions (SPEC 19.11)."""
+    query = q.strip()
+    if not 2 <= len(query) <= 64:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid q")
+    try:
+        return site_suggest.suggest(db, user, query)
+    except site_suggest.SuggestRateLimited as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"code": "rate_limited", "message": exc.message},
+            headers={"Retry-After": str(math.ceil(exc.retry_after))},
+        ) from None
 
 
 @router.post("", response_model=DiscoveryRead)

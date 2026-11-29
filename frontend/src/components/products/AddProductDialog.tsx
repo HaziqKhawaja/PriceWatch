@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
 import { useForm } from "react-hook-form";
@@ -79,6 +79,8 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
   const [tab, setTab] = useState<TabValue>(readStoredTab);
   const [wide, setWide] = useState(false);
   const [emptyBrowse, setEmptyBrowse] = useState(false);
+  // True while the Browse tab's suggestions list is open: Escape then closes only the list.
+  const suggestOpen = useRef(false);
   const closeDialog = useCallback(() => onOpenChange(false), [onOpenChange]);
   const changeTab = (next: string) => {
     const value: TabValue = next === "browse" ? "browse" : "product";
@@ -142,7 +144,7 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         className={cn(showWide && "flex h-[85vh] max-w-5xl flex-col")}
-        onEscapeKeyDown={(e) => pending && e.preventDefault()}
+        onEscapeKeyDown={(e) => (pending || suggestOpen.current) && e.preventDefault()}
         onPointerDownOutside={(e) => pending && e.preventDefault()}
         onInteractOutside={(e) => pending && e.preventDefault()}
       >
@@ -239,6 +241,7 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
               onWideChange={setWide}
               onEmptyChange={setEmptyBrowse}
               onUseProductTab={() => changeTab("product")}
+              escapeGuard={suggestOpen}
             />
           </TabsContent>
         </Tabs>

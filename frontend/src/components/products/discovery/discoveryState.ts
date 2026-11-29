@@ -13,8 +13,21 @@ export const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: "name", label: "Name A→Z" },
 ];
 
-export const INVALID_STORE_URL_MESSAGE =
-  "Enter a store page URL, like https://store.com/collections/sale";
+export const INVALID_STORE_URL_MESSAGE = "Pick a store from the list or paste its URL";
+
+const URL_LIKE_RE = /^[^\s]+\.[a-z]{2,}(\/.*)?$/i;
+
+/** Mirrors the backend: such text is a URL/domain, so no name suggestions are fetched. */
+export function looksLikeUrlOrDomain(text: string): boolean {
+  const value = text.trim();
+  return value.includes("://") || URL_LIKE_RE.test(value);
+}
+
+/** Should the typed text query company-name suggestions? (>= 2 chars, not URL-like.) */
+export function canSuggest(text: string): boolean {
+  const value = text.trim();
+  return value.length >= 2 && !looksLikeUrlOrDomain(value);
+}
 
 const DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?([/?#]\S*)?$/i;
 

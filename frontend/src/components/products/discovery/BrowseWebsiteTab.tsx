@@ -1,17 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { z } from "@/lib/zod";
-import { useDiscover, type DiscoveryRead } from "@/api/queries/discovery";
+import {
+  useDiscover,
+  type DiscoveryRead,
+  type SiteSuggestion,
+} from "@/api/queries/discovery";
 import type { ApiRequestError } from "@/api/request";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { DiscoveryGrid } from "./DiscoveryGrid";
+import { SiteSuggestInput } from "./SiteSuggestInput";
 import {
   INVALID_STORE_URL_MESSAGE,
   normalizeStoreUrl,
@@ -37,6 +41,8 @@ interface Props {
   /** True while the empty-result message is showing (highlights the Product URL tab). */
   onEmptyChange: (empty: boolean) => void;
   onUseProductTab: () => void;
+  /** Set while the suggestions list is open (the dialog then leaves Escape to it). */
+  escapeGuard?: MutableRefObject<boolean>;
 }
 
 type Phase = "input" | "loading" | "grid";
@@ -46,6 +52,7 @@ export function BrowseWebsiteTab({
   onWideChange,
   onEmptyChange,
   onUseProductTab,
+  escapeGuard,
 }: Props) {
   const discover = useDiscover();
   const [phase, setPhase] = useState<Phase>("input");
@@ -58,6 +65,8 @@ export function BrowseWebsiteTab({
     register,
     handleSubmit,
     setError: setFieldError,
+    setValue,
+    watch,
     formState: { errors },
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: { url: "" } });
 
@@ -116,6 +125,11 @@ export function BrowseWebsiteTab({
     if (normalized) void run(normalized);
   };
 
+  const pickSuggestion = (suggestion: SiteSuggestion) => {
+    setValue("url", suggestion.url, { shouldValidate: true });
+    onSubmit({ url: suggestion.url });
+  };
+
   const back = () => {
     requestId.current += 1;
     setPhase("input");
@@ -169,14 +183,16 @@ export function BrowseWebsiteTab({
         <div className="space-y-2">
           <Label htmlFor="browse-url">Store page</Label>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Input
+            <SiteSuggestInput
               id="browse-url"
-              autoComplete="off"
-              placeholder="Paste a store's homepage, category or search page"
+              registration={register("url")}
+              value={watch("url")}
+              onPick={pickSuggestion}
+              placeholder="Store name or URL, e.g. anker or https://anker.com/collections/chargers"
               disabled={pending}
-              aria-invalid={urlError ? true : undefined}
-              aria-describedby={urlError ? "browse-url-error" : undefined}
-              {...register("url")}
+              invalid={Boolean(urlError)}
+              describedBy={urlError ? "browse-url-error" : undefined}
+              escapeGuard={escapeGuard}
             />
             <Button type="submit" disabled={pending} className="shrink-0">
               {pending && <Loader2 className="animate-spin" aria-hidden="true" />}

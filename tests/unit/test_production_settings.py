@@ -77,6 +77,19 @@ def test_all_problems_listed_together():
     assert msg.count("\n- ") == 6
 
 
+def test_logodev_requires_key_in_production():
+    with pytest.raises(ValidationError) as exc:
+        make(SITE_SUGGEST_PROVIDER="logodev")
+    assert "SITE_SUGGEST_API_KEY" in str(exc.value)
+    assert make(SITE_SUGGEST_PROVIDER="logodev", SITE_SUGGEST_API_KEY="sk_x").is_production
+
+
+def test_logodev_without_key_outside_production_is_fine():
+    s = Settings(_env_file=None, SITE_SUGGEST_PROVIDER="logodev")
+    assert not s.is_production
+    assert "sk_secret" not in repr(Settings(_env_file=None, SITE_SUGGEST_API_KEY="sk_secret"))
+
+
 def test_docs_kwargs():
     assert _docs_kwargs(make()) == {"docs_url": None, "redoc_url": None, "openapi_url": None}
     assert _docs_kwargs(Settings(_env_file=None, APP_ENV="development")) == {}

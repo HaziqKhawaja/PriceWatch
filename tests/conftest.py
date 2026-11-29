@@ -97,6 +97,17 @@ def _discovery_isolation() -> Iterator[None]:
     discovery.discovery_hits.clear()
 
 
+@pytest.fixture(autouse=True)
+def _site_suggest_isolation() -> Iterator[None]:
+    from app.services import site_suggest
+
+    site_suggest.suggest_cache.clear()
+    site_suggest.suggest_hits.clear()
+    yield
+    site_suggest.suggest_cache.clear()
+    site_suggest.suggest_hits.clear()
+
+
 ALEMBIC_INI = Path(__file__).resolve().parent.parent / "alembic.ini"
 
 

@@ -11,6 +11,7 @@ PriceWatch is an e-commerce price and stock tracker built with FastAPI, SQLAlche
 - Alerts: price-below-target and restock notifications, stored in the DB and optionally delivered to a webhook or emailed (opt-in per watch, verified address only, over any SMTP provider).
 - Product images: scrapers capture each product's image (structured data, Shopify, `og:image`); the API only exposes a signed same-origin `/api/v1/images/<token>` path, served by an SSRF-guarded, size-capped, cached proxy.
 - Website discovery: paste a store's homepage, category or search page and PriceWatch lists the products it finds (Shopify `products.json`, then schema.org data on the page, then `sitemap.xml`), within a 20 s budget and at most 60 items. Pick some and they are watched in one request, seeded from the data already fetched (no per-product scrapes).
+- Store name search: type a store name ("anker") in the discovery field and pick a suggestion. Suggestions come from stores already known to PriceWatch plus, optionally, Logo.dev brand search (`SITE_SUGGEST_PROVIDER=logodev`; its free plan requires showing "Logos provided by Logo.dev", which the web app does). Marketplaces, social sites and non-US/CA country domains are never suggested.
 - CSV export of raw or normalized price history.
 - JWT authentication with `user` and `admin` roles: bearer tokens for API clients, httpOnly cookie sessions with CSRF protection and sliding renewal for the web app.
 - Web frontend: React + TypeScript dashboard with a watchlist, price-history charts, watch editing, and an alerts inbox.
@@ -156,6 +157,10 @@ Loaded from the environment (and `.env`) by `app/config.py`. Defaults below are 
 | `DISCOVERY_MAX_ITEMS` | `60` | Most products one discovery returns, and one bulk add accepts |
 | `DISCOVERY_CACHE_MINUTES` | `15` | How long discovery results stay available for bulk add |
 | `DISCOVERY_RATE_LIMIT_PER_HOUR` | `10` | Discoveries per user per hour (cache hits don't count) |
+| `SITE_SUGGEST_PROVIDER` | `none` | External store-name search: `none` (known stores only) or `logodev` |
+| `SITE_SUGGEST_API_KEY` | empty | Logo.dev secret key (`sk_...`); required for `logodev` (startup fails in production without it). Never logged |
+| `SITE_SUGGEST_RATE_LIMIT_PER_MINUTE` | `60` | Store searches per user per minute |
+| `SITE_SUGGEST_CACHE_HOURS` | `24` | How long external suggestions are cached per query |
 | `ADMIN_EMAIL` | unset | Admin seeded at startup (skipped if unset) |
 | `ADMIN_PASSWORD` | unset | Password for the seeded admin |
 | `LOG_LEVEL` | `INFO` | Log level |

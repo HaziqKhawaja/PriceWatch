@@ -7,7 +7,9 @@ import {
   filterItems,
   findVariant,
   hasVariants,
+  canSuggest,
   isSelectable,
+  looksLikeUrlOrDomain,
   normalizeStoreUrl,
   rateLimitMessage,
   selectAllState,
@@ -128,5 +130,28 @@ describe("selection", () => {
       { key: "v", variant_id: "b" },
       { key: "3" },
     ]);
+  });
+});
+
+describe("looksLikeUrlOrDomain / canSuggest", () => {
+  it.each([
+    "https://anker.com",
+    "anker.com",
+    "shop.anker.com/collections/x",
+    "ANKER.CA/x",
+  ])("treats %s as a URL or domain", (text) => {
+    expect(looksLikeUrlOrDomain(text)).toBe(true);
+    expect(canSuggest(text)).toBe(false);
+  });
+
+  it.each(["anker", "best buy", "a.b"])("treats %s as a name", (text) => {
+    expect(looksLikeUrlOrDomain(text)).toBe(false);
+  });
+
+  it("needs at least 2 trimmed characters", () => {
+    expect(canSuggest("a")).toBe(false);
+    expect(canSuggest(" a ")).toBe(false);
+    expect(canSuggest("an")).toBe(true);
+    expect(canSuggest("best buy")).toBe(true);
   });
 });

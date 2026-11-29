@@ -383,6 +383,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/discover/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Suggest Sites
+         * @description Company-name store suggestions (SPEC 19.11).
+         */
+        get: operations["suggest_sites_api_v1_discover_suggest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/discover": {
         parameters: {
             query?: never;
@@ -803,6 +823,34 @@ export interface components {
             skipped: number;
             /** Error Summary */
             error_summary: string | null;
+        };
+        /** SiteSuggestRead */
+        SiteSuggestRead: {
+            /** Suggestions */
+            suggestions: components["schemas"]["SiteSuggestion"][];
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "none" | "logodev";
+        };
+        /** SiteSuggestion */
+        SiteSuggestion: {
+            /** Name */
+            name: string;
+            /** Domain */
+            domain: string;
+            /** Url */
+            url: string;
+            /** Logo Url */
+            logo_url: string | null;
+            /** Region */
+            region: ("US" | "CA") | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "known" | "external";
         };
         /** SnapshotRead */
         SnapshotRead: {
@@ -1907,6 +1955,37 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                     "image/*": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_sites_api_v1_discover_suggest_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteSuggestRead"];
                 };
             };
             /** @description Validation Error */

@@ -11,6 +11,10 @@ export const defaultHandlers = [
   http.get("*/api/v1/auth/me", () =>
     HttpResponse.json({ detail: "Not authenticated" }, { status: 401 }),
   ),
+  // Typing 2+ non-URL characters in the Browse tab queries suggestions; default to none.
+  http.get("*/api/v1/discover/suggest", () =>
+    HttpResponse.json({ suggestions: [], provider: "none" }),
+  ),
   http.get("*/api/v1/notifications", ({ request }) => {
     const params = new URL(request.url).searchParams;
     return HttpResponse.json({

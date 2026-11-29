@@ -5,7 +5,11 @@ import { useState } from "react";
 import { Route, Routes, useLocation } from "react-router";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DiscoveredItem, DiscoveryRead } from "@/api/queries/discovery";
+import type {
+  DiscoveredItem,
+  DiscoveryRead,
+  SiteSuggestion,
+} from "@/api/queries/discovery";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
 import { AddProductDialog } from "../AddProductDialog";
@@ -136,7 +140,7 @@ describe("Browse a website: step 1", () => {
     await openBrowse();
     expect(screen.getByLabelText("Store page")).toHaveAttribute(
       "placeholder",
-      "Paste a store's homepage, category or search page",
+      "Store name or URL, e.g. anker or https://anker.com/collections/chargers",
     );
     expect(sessionStorage.getItem("add-product-tab")).toBe("browse");
     unmount();
@@ -164,9 +168,7 @@ describe("Browse a website: step 1", () => {
     renderWithProviders(<Harness />);
     await browse("not a url");
     expect(
-      await screen.findByText(
-        "Enter a store page URL, like https://store.com/collections/sale",
-      ),
+      await screen.findByText("Pick a store from the list or paste its URL"),
     ).toBeInTheDocument();
   });
 
@@ -193,7 +195,7 @@ describe("Browse a website: step 1", () => {
     renderWithProviders(<Harness />);
     await browse();
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Enter a store page URL, like https://store.com/collections/sale",
+      "Pick a store from the list or paste its URL",
     );
   });
 
@@ -541,5 +543,225 @@ describe("Browse a website: submit", () => {
     expect(
       screen.queryByRole("button", { name: "Browse again" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+function suggestion(over: Partial<SiteSuggestion> = {}): SiteSuggestion {
+  return {
+    name: "Shop Alpha",
+    domain: "shopalpha.mock",
+    url: "http://shopalpha.mock:8080/",
+    logo_url: null,
+    region: "CA",
+    source: "known",
+    ...over,
+  };
+}
+
+function mockSuggest(
+  suggestions: SiteSuggestion[],
+  provider: "none" | "logodev" = "none",
+  status = 200,
+) {
+  const queries: string[] = [];
+  server.use(
+    http.get("*/api/v1/discover/suggest", ({ request }) => {
+      queries.push(new URL(request.url).searchParams.get("q") ?? "");
+      if (status !== 200) {
+        return HttpResponse.json(
+          { detail: "nope" },
+          { status, headers: { "Retry-After": "60" } },
+        );
+      }
+      return HttpResponse.json({ suggestions, provider });
+    }),
+  );
+  return queries;
+}
+
+const SUGGESTIONS = [
+  suggestion(),
+  suggestion({
+    name: "Shop Beta",
+    domain: "shopbeta.com",
+    url: "https://shopbeta.com/",
+    region: null,
+  }),
+];
+
+async function typeName(text: string) {
+  renderWithProviders(<Harness />);
+  await openBrowse();
+  const input = screen.getByRole("combobox");
+  await userEvent.type(input, text);
+  return input;
+}
+
+describe("Browse a website: company name suggestions", () => {
+  it("does not query below 2 characters or for URL/domain input; debounces typing", async () => {
+    const queries = mockSuggest(SUGGESTIONS);
+    renderWithProviders(<Harness />);
+    await openBrowse();
+    const input = screen.getByRole("combobox");
+    await userEvent.type(input, "s");
+    await delay(350);
+    expect(queries).toEqual([]);
+    expect(input).toHaveAttribute("aria-expanded", "false");
+    await userEvent.clear(input);
+    await userEvent.type(input, "shopalpha.com");
+    await delay(350);
+    expect(queries).toEqual([]);
+    await userEvent.clear(input);
+    await userEvent.type(input, "https://sho");
+    await delay(350);
+    expect(queries).toEqual([]);
+    // Fast typing produces a single request for the final text.
+    await userEvent.clear(input);
+    await userEvent.type(input, "shop", { delay: 20 });
+    await screen.findByRole("listbox");
+    expect(queries).toEqual(["shop"]);
+  });
+
+  it("renders rows with name, domain, region and a logo placeholder, with combobox ARIA", async () => {
+    mockSuggest(SUGGESTIONS);
+    const input = await typeName("shop");
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(within(options[0]).getByText("Shop Alpha")).toBeInTheDocument();
+    expect(within(options[0]).getByText("shopalpha.mock")).toBeInTheDocument();
+    expect(within(options[0]).getByText("CA")).toBeInTheDocument();
+    expect(within(options[1]).queryByText("CA")).not.toBeInTheDocument();
+    expect(
+      within(options[0]).getByTestId("product-image-placeholder"),
+    ).toBeInTheDocument();
+    const listbox = screen.getByRole("listbox");
+    expect(input).toHaveAttribute("aria-expanded", "true");
+    expect(input).toHaveAttribute("aria-autocomplete", "list");
+    expect(input).toHaveAttribute("aria-controls", listbox.id);
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+    expect(screen.queryByText("Logos provided by Logo.dev")).not.toBeInTheDocument();
+  });
+
+  it("shows the Logo.dev attribution only for that provider", async () => {
+    mockSuggest(SUGGESTIONS, "logodev");
+    await typeName("shop");
+    const link = await screen.findByRole("link", { name: "Logos provided by Logo.dev" });
+    expect(link).toHaveAttribute("href", "https://logo.dev");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link.closest("[role=listbox]")).toBeNull();
+  });
+
+  it("shows Searching… on first load, then the empty-state row", async () => {
+    server.use(
+      http.get("*/api/v1/discover/suggest", async () => {
+        await delay(100);
+        return HttpResponse.json({ suggestions: [], provider: "none" });
+      }),
+    );
+    await typeName("zzz");
+    expect(await screen.findByText("Searching…")).toBeInTheDocument();
+    expect(
+      await screen.findByText("No matching stores. Paste the store's URL instead."),
+    ).toBeInTheDocument();
+  });
+
+  it("closes silently on an error or 429", async () => {
+    const queries = mockSuggest([], "none", 429);
+    const input = await typeName("shop");
+    await waitFor(() => expect(queries).toHaveLength(1));
+    await waitFor(() => expect(input).toHaveAttribute("aria-expanded", "false"));
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(screen.queryByText("Searching…")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("supports arrow keys with wrap-around and aria-activedescendant", async () => {
+    mockSuggest(SUGGESTIONS);
+    const input = await typeName("shop");
+    const options = await screen.findAllByRole("option");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+    expect(input).toHaveAttribute("aria-activedescendant", options[0].id);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    await userEvent.hover(options[0]);
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("Enter picks the highlighted row, fills the URL and runs discovery", async () => {
+    mockSuggest(SUGGESTIONS);
+    const bodies = mockDiscover(200, discovery());
+    const input = await typeName("shop");
+    await screen.findAllByRole("option");
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await screen.findByTestId("discovery-grid");
+    expect(bodies).toEqual([{ url: "http://shopalpha.mock:8080/" }]);
+    expect(input).toBeDefined();
+  });
+
+  it("clicking a row picks it, keeping focus in the input", async () => {
+    mockSuggest(SUGGESTIONS);
+    const bodies = mockDiscover(200, discovery());
+    await typeName("shop");
+    const options = await screen.findAllByRole("option");
+    await userEvent.click(options[1]);
+    await screen.findByTestId("discovery-grid");
+    expect(bodies).toEqual([{ url: "https://shopbeta.com/" }]);
+  });
+
+  it("Enter without a highlight submits the typed text (error for a plain name)", async () => {
+    mockSuggest(SUGGESTIONS);
+    await typeName("shop");
+    await screen.findAllByRole("option");
+    await userEvent.keyboard("{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Pick a store from the list or paste its URL",
+    );
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("Escape closes only the list while it is open, then the dialog", async () => {
+    mockSuggest(SUGGESTIONS);
+    const input = await typeName("shop");
+    await screen.findAllByRole("option");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("Tab closes the list without picking", async () => {
+    mockSuggest(SUGGESTIONS);
+    const input = await typeName("shop");
+    await screen.findAllByRole("option");
+    await userEvent.keyboard("{ArrowDown}{Tab}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(input).toHaveValue("shop");
+  });
+
+  it("ArrowDown reopens a closed list; clearing the field closes it", async () => {
+    mockSuggest(SUGGESTIONS);
+    const input = await typeName("shop");
+    await screen.findAllByRole("option");
+    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    await userEvent.clear(input);
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("a bare domain is normalized and submitted without suggestions", async () => {
+    const queries = mockSuggest(SUGGESTIONS);
+    const bodies = mockDiscover(200, discovery());
+    renderWithProviders(<Harness />);
+    await browse("anker.com");
+    await screen.findByTestId("discovery-grid");
+    expect(bodies).toEqual([{ url: "https://anker.com" }]);
+    expect(queries).toEqual([]);
   });
 });

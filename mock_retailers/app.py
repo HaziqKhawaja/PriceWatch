@@ -107,11 +107,15 @@ def robots(request: Request) -> PlainTextResponse:
 
 
 @app.get("/", response_class=HTMLResponse)
-def home(request: Request) -> HTMLResponse:
+def home(request: Request, tick: int | None = None) -> HTMLResponse:
     if _is_delta(request):
         return HTMLResponse(deltashop.storefront_html())
-    if _store_from_host(request) == "gammagoods":
+    store = _store_from_host(request)
+    if store == "gammagoods":
         return HTMLResponse(render_gammagoods_home())
+    if store in ("shopalpha", "betamart"):
+        # Site suggestions point at the homepage (SPEC 19.11): it lists the catalog.
+        return HTMLResponse(render_catalog(store, _tick(tick), _origin(request)))
     return _not_found()
 
 

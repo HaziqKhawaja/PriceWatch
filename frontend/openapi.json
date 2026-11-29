@@ -1342,6 +1342,56 @@
         }
       }
     },
+    "/api/v1/discover/suggest": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "summary": "Suggest Sites",
+        "description": "Company-name store suggestions (SPEC 19.11).",
+        "operationId": "suggest_sites_api_v1_discover_suggest_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 64,
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteSuggestRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/discover": {
       "post": {
         "tags": [
@@ -2648,6 +2698,91 @@
           "error_summary"
         ],
         "title": "ScrapeRunRead"
+      },
+      "SiteSuggestRead": {
+        "properties": {
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/SiteSuggestion"
+            },
+            "type": "array",
+            "title": "Suggestions"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "none",
+              "logodev"
+            ],
+            "title": "Provider"
+          }
+        },
+        "type": "object",
+        "required": [
+          "suggestions",
+          "provider"
+        ],
+        "title": "SiteSuggestRead"
+      },
+      "SiteSuggestion": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "domain": {
+            "type": "string",
+            "title": "Domain"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "US",
+                  "CA"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "known",
+              "external"
+            ],
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "domain",
+          "url",
+          "logo_url",
+          "region",
+          "source"
+        ],
+        "title": "SiteSuggestion"
       },
       "SnapshotRead": {
         "properties": {

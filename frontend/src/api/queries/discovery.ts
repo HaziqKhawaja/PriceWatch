@@ -1,4 +1,9 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { type ApiRequestError, unwrap } from "@/api/request";
 import type { components } from "@/api/schema";
@@ -8,6 +13,8 @@ export type DiscoveryRead = components["schemas"]["DiscoveryRead"];
 export type DiscoveredItem = components["schemas"]["DiscoveredItem"];
 export type DiscoveredVariant = components["schemas"]["DiscoveredVariant"];
 export type DiscoveryAddItem = components["schemas"]["DiscoveryAddItem"];
+export type SiteSuggestion = components["schemas"]["SiteSuggestion"];
+export type SiteSuggestRead = components["schemas"]["SiteSuggestRead"];
 export type DiscoveryAddResult = components["schemas"]["DiscoveryAddResult"];
 
 export interface DiscoveryAddVars {
@@ -37,5 +44,22 @@ export function useDiscoveryAdd() {
         }),
       ),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: watchKeys.all }),
+  });
+}
+
+/**
+ * GET /discover/suggest (SPEC 19.11): company-name suggestions. `q` is the already
+ * debounced text; `enabled` is false for short or URL-like input. Errors (including 429)
+ * are not retried: the dropdown just closes.
+ */
+export function useSiteSuggestions(q: string, enabled: boolean) {
+  return useQuery<SiteSuggestRead, ApiRequestError>({
+    queryKey: ["site-suggest", q],
+    queryFn: () =>
+      unwrap(api.GET("/api/v1/discover/suggest", { params: { query: { q } } })),
+    enabled,
+    staleTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
+    retry: false,
   });
 }

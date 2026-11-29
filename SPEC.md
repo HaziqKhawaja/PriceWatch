@@ -1573,8 +1573,8 @@ See FRONTEND_SPEC 7.3 (Add Product dialog, "Browse a website" tab) and 7.2/7.4 (
   - Bulk add: seeded new product, existing product, already watching, variant required/invalid, `price_unknown` fallback and overflow, partial failure isolation, the expired/other-user 404.
   - `image_url` appears on product, watch summary and discovery payloads.
 - **Mock retailers** (one per layer):
-  - shopalpha `/catalog`: an `ItemList` of full `Product`s (structured data, no enrichment).
-  - betamart `/catalog`: an `ItemList` of URL-only entries (structured data plus enrichment).
+  - shopalpha `/catalog` (also served at `/`, the URL that site suggestions open): an `ItemList` of full `Product`s (structured data, no enrichment).
+  - betamart `/catalog` (also served at `/`): an `ItemList` of URL-only entries (structured data plus enrichment).
   - gammagoods `/`: no product data, but a `Sitemap:` line in robots.txt (the sitemap layer).
   - `deltashop.mock`: a new Shopify-shaped store, not seeded, with `/products.json`, collection feeds and multi-price variants (the Shopify layer and new-domain discovery).
   - All of them serve generated PNG images.
@@ -1614,9 +1614,12 @@ The "Browse a website" field also accepts a **company name**. Typing "anker" ope
       "region": "US" | "CA" | null,
       "source": "known" | "external"
     }
-  ]
+  ],
+  "provider": "none" | "logodev"   // the UI shows the provider's attribution
 }
 ```
+
+`url` is `https://<domain>/`. The exception is known retailers on `SCRAPER_ALLOWED_HOSTS` (the mocks), which get `http://<domain>:8080/`. A known retailer that an external hit also returned keeps its own entry but takes the hit's logo.
 
 At most 8 suggestions are returned.
 
@@ -1624,29 +1627,32 @@ At most 8 suggestions are returned.
 1. **Known retailers.** These are the rows in the `retailers` table whose `name` or `domain` starts with `q`, case-insensitive, and that are usable. A retailer is not usable when its scraper needs an API key that isn't configured, when it's in a block cooldown, or when it's inactive. This list is queried live each time, which is cheap.
 2. **External provider.** `app/services/site_suggest.py` defines a small adapter interface, `suggest(query) -> list[ProviderHit(name, domain, logo_url)]`. It's selected by `SITE_SUGGEST_PROVIDER`:
    - `none` (default): known retailers only.
-   - `clearout`: Clearout's company autocomplete.
-   - `logodev`: Logo.dev brand search, with `SITE_SUGGEST_API_KEY`.
+   - `logodev`: Logo.dev Brand Search. The request is `GET https://api.logo.dev/v2/search?q=…&method=typeahead&limit=10` with `Authorization: Bearer <SITE_SUGGEST_API_KEY>` (a secret `sk_` key, used server-side only). The response is `{"data": [{"name", "domain", "logo_url"}], …}`. Billing is 1 credit per 1,000 searches. **The free Community plan requires a visible "Logos provided by Logo.dev" link**, which the dropdown shows whenever `provider` is `logodev`.
 
-   The exact endpoints and auth are confirmed against each provider's current docs when this is built. The request sends **only the query text**, uses a generic User-Agent, and has a 2 s timeout. Requests go to the fixed provider host, outside the scraper fetch layer. If the provider fails or times out, the response has known retailers only and no error. Queries are not logged.
+   The request sends **only the query text**, uses a generic User-Agent, and has a 2 s timeout. Requests go to the fixed provider host, outside the scraper fetch layer. Any failure (non-2xx including 402/429, a timeout, or a malformed body) gives known retailers only and no error. Queries and the key are never logged.
+
+   *Clearout was dropped.* Its "public" autocomplete endpoint returned 401 "Invalid API Token" in a live check on 2026-11-28, despite docs listing no auth, and its response schema is undocumented. It can be added later as another adapter.
 
 **Eligibility filter** (applied to external hits):
 - **Never suggested:** marketplaces and resellers (`amazon.*`, `ebay.*`, `etsy.com`, `aliexpress.com`, `temu.com`, `shein.com`, `wish.com`, `alibaba.com`) and non-store domains (`facebook.com`, `instagram.com`, `x.com`, `twitter.com`, `tiktok.com`, `youtube.com`, `linkedin.com`, `wikipedia.org`, `reddit.com`, `pinterest.com`). The list lives in `MARKETPLACE_AND_SOCIAL_DOMAINS`, matched on the registrable domain. Amazon is already rejected as an unsupported retailer, but the denylist keeps it out regardless.
 - **Brand match:** a hit is kept only when the query is a prefix of the hit's name or of its domain's first label, ignoring case and non-alphanumerics. A provider that returns a multi-brand retailer for a brand query ("anker" → a big-box store) has that hit dropped. Typing "walmart" still suggests walmart.com.
 - **Usable:** a hit whose domain matches an existing retailer that isn't usable is dropped (same rules as source 1).
-- **Region:** `.ca` → `CA`, `.us` → `US`, generic TLDs (`.com`, `.shop`, `.store`, …) → `null`. Other country-code TLDs (`.co.uk`, `.de`, `.com.au`, …) are dropped, because only USD and CAD stores are supported (16.4).
+- **Region:** `.ca` → `CA`, `.us` → `US`, generic TLDs (`.com`, `.shop`, `.store`, …) → `null`. Other two-letter country-code TLDs (`.co.uk`, `.de`, `.com.au`, …) are dropped, except ones commonly used as generic names (`io, co, ai, me, tv, gg, fm, ly, so, to, sh`), because only USD and CAD stores are supported (16.4).
 - Domains are normalized (lowercased, `www.` stripped) and de-duplicated by registrable domain. Known results come first. The list is capped at 8.
+
+**Logging.** uvicorn's access log would otherwise record `?q=<typed text>`. A filter (`RedactSuggestQuery`, installed at startup) rewrites the suggest endpoint's lines to `?q=[redacted]`. Logs at the hosting edge (Vercel, Fly) still see full URLs.
 
 **Caching and limits.**
 - External results are cached per normalized query for **24 hours** in an in-memory LRU of 2,000 entries. Usability filtering is re-applied when a cached result is served.
-- Each user is limited to **60 requests per minute** (`SlidingWindowLimiter`). Over the limit the response is `429` with `Retry-After`, and the UI just hides the dropdown. Cache hits count toward the limit too: the debounce keeps the call rate low.
+- Each user is limited to **60 requests per minute** (`SlidingWindowLimiter`). Over the limit the response is `429` `rate_limited` ("Too many store searches. Try again in N minutes.") with `Retry-After`, and the UI just hides the dropdown. Cache hits count toward the limit too: the debounce keeps the call rate low.
 - Logos are signed with `create_image_token`, so they load through the G1 proxy and the CSP stays unchanged.
 
 **Configuration** (added to 19.7):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SITE_SUGGEST_PROVIDER` | `none` | `none`, `clearout` or `logodev`. |
-| `SITE_SUGGEST_API_KEY` | empty | Secret. Required by `logodev`, and by `clearout` if its plan requires it. Never logged. |
+| `SITE_SUGGEST_PROVIDER` | `none` | `none` or `logodev`. |
+| `SITE_SUGGEST_API_KEY` | empty | Secret Logo.dev key. Required for `logodev`: production refuses to start without it, and elsewhere a missing key falls back to `none` with a warning. Never logged. |
 | `SITE_SUGGEST_RATE_LIMIT_PER_MINUTE` | `60` | Per user. |
 | `SITE_SUGGEST_CACHE_HOURS` | `24` | |
 
@@ -1657,7 +1663,7 @@ At most 8 suggestions are returned.
   - Denylist (including `amazon.ca`/`amazon.co.uk`), brand match (anker vs. a multi-brand retailer, walmart → walmart.com), region mapping and the ccTLD drop, de-duplication and ordering, the cap, URL-like queries returning an empty list.
   - Cache hit and expiry, and that usability is re-checked on a cache hit.
 - API: 200, 422 for short and long queries, 429 with `Retry-After`. Known retailers in a cooldown or missing an API key are excluded. `logo_url` is in proxy form.
-- Live: with `SITE_SUGGEST_PROVIDER=none`, typing "shop" suggests the seeded `shopalpha.mock`.
+- Live: with `SITE_SUGGEST_PROVIDER=none`, typing "shop" suggests the seeded `shopalpha.mock`, and picking it runs discovery on its homepage (5 items).
 
 **Known limitations.**
 - Suggestion quality depends on the provider. With `none`, only stores someone has already added are suggested.

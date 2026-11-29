@@ -435,8 +435,9 @@ The dialog gets two tabs at the top: **Product URL** (everything above, unchange
 - **Keyboard:**
   - ↑/↓ move the highlight, wrapping around.
   - Enter picks the highlighted row. Without a highlight, Enter submits the typed text using the rules above.
-  - Esc closes the dropdown. Tab closes it without picking.
+  - Esc closes the dropdown and, while it's open, doesn't close the dialog (the dialog's Escape handler checks a guard). With the dropdown closed, Esc closes the dialog as before. Tab closes it without picking.
   - Mouse hover highlights a row, and a click picks it.
+- **Attribution:** when `provider` is `logodev` and there's at least one suggestion, a footer row reads "Logos provided by Logo.dev" and links to logo.dev (new tab). It isn't an option and can't be highlighted.
 - **Picking a suggestion** fills the field with `url`, closes the dropdown and **submits immediately**, which runs discovery (the "check on pick").
 - When the field is cleared or holds a URL, the dropdown is closed and no query runs.
 

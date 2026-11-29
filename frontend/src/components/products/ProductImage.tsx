@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Package } from "lucide-react";
+import { Package, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const SIZES = {
+  xs: "h-6 w-6",
   sm: "h-10 w-10",
   md: "h-14 w-14",
   lg: "h-16 w-16 md:h-24 md:w-24",
@@ -16,10 +17,19 @@ interface Props {
   alt: string;
   size: keyof typeof SIZES;
   fit?: "cover" | "contain";
+  /** Icon shown when there is no image (default: a package). */
+  placeholderIcon?: LucideIcon;
   className?: string;
 }
 
-export function ProductImage({ src, alt, size, fit = "cover", className }: Props) {
+export function ProductImage({
+  src,
+  alt,
+  size,
+  fit = "cover",
+  placeholderIcon: Placeholder = Package,
+  className,
+}: Props) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
   const showImage = Boolean(src) && !failed;
@@ -47,7 +57,7 @@ export function ProductImage({ src, alt, size, fit = "cover", className }: Props
           )}
         />
       ) : (
-        <Package className="h-1/2 w-1/2" aria-hidden="true" />
+        <Placeholder className="h-1/2 w-1/2" aria-hidden="true" />
       )}
     </div>
   );

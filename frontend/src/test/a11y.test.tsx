@@ -382,6 +382,46 @@ describe("accessibility (axe)", () => {
     await expectNoAxeViolations(screen.getByRole("dialog"));
   });
 
+  it("Add product dialog, Browse tab with the suggestions listbox open", async () => {
+    server.use(
+      http.get("*/api/v1/discover/suggest", () =>
+        HttpResponse.json({
+          provider: "logodev",
+          suggestions: [
+            {
+              name: "Shop Alpha",
+              domain: "shopalpha.mock",
+              url: "http://shopalpha.mock:8080/",
+              logo_url: null,
+              region: "CA",
+              source: "known",
+            },
+            {
+              name: "Shop Beta",
+              domain: "shopbeta.com",
+              url: "https://shopbeta.com/",
+              logo_url: null,
+              region: null,
+              source: "external",
+            },
+          ],
+        }),
+      ),
+    );
+    renderWithProviders(
+      <AddProductDialogProvider>
+        <OpenAdd />
+      </AddProductDialogProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    await screen.findByRole("dialog", { name: "Add a product" });
+    await userEvent.click(screen.getByRole("tab", { name: "Browse a website" }));
+    await userEvent.type(screen.getByRole("combobox"), "shop");
+    await userEvent.keyboard("{ArrowDown}");
+    await screen.findAllByRole("option");
+    await expectNoAxeViolations(screen.getByRole("dialog"));
+  });
+
   it("Notification bell popover open", async () => {
     serveNotifications();
     const { container } = renderWithProviders(<NotificationBell />);

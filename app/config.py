@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlparse
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     BLOCK_COOLDOWN_DAYS: int = 7
     # Enables the Best Buy Products API strategy; empty = Best Buy URLs are rejected.
     BESTBUY_API_KEY: str = ""
+    # Company-name site suggestions (SPEC 19.11). The key is a secret: never logged or repr'd.
+    SITE_SUGGEST_PROVIDER: Literal["none", "logodev"] = "none"
+    SITE_SUGGEST_API_KEY: str = Field(default="", repr=False)
+    SITE_SUGGEST_RATE_LIMIT_PER_MINUTE: int = 60
+    SITE_SUGGEST_CACHE_HOURS: int = 24
     ADMIN_EMAIL: str | None = None
     ADMIN_PASSWORD: str | None = None
     LOG_LEVEL: str = "INFO"
@@ -111,6 +116,8 @@ class Settings(BaseSettings):
             problems.append("SCRAPER_ALLOWED_HOSTS must be empty in production")
         if self.webhook_allowed_hosts:
             problems.append("WEBHOOK_ALLOWED_HOSTS must be empty in production")
+        if self.SITE_SUGGEST_PROVIDER == "logodev" and not self.SITE_SUGGEST_API_KEY.strip():
+            problems.append("SITE_SUGGEST_API_KEY must be set when SITE_SUGGEST_PROVIDER=logodev")
         if self.email_enabled:
             if self.SMTP_SECURITY == "none":
                 problems.append("SMTP_SECURITY must not be 'none' in production")
