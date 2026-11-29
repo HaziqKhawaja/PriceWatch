@@ -21,9 +21,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ChangeVariantSheet } from "@/components/variants/ChangeVariantSheet";
 import { EditWatchSheet } from "./EditWatchSheet";
 
 export function WatchRowMenu({ watch }: { watch: WatchSummary }) {
+  const [variantOpen, setVariantOpen] = useState(false);
+  const supportsVariants = watch.product.supports_variants === true;
+  const variantRequired = watch.product.scrape_error_code === "variant_required";
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const update = useUpdateWatch();
@@ -63,6 +67,11 @@ export function WatchRowMenu({ watch }: { watch: WatchSummary }) {
           <DropdownMenuItem onSelect={() => setEditOpen(true)}>
             Edit watch
           </DropdownMenuItem>
+          {supportsVariants && (
+            <DropdownMenuItem onSelect={() => setVariantOpen(true)}>
+              {variantRequired ? "Pick a variant" : "Change variant"}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onSelect={toggleActive}>
             {watch.active ? "Pause" : "Resume"}
           </DropdownMenuItem>
@@ -84,6 +93,16 @@ export function WatchRowMenu({ watch }: { watch: WatchSummary }) {
         currency={watch.product.currency}
         stockUnknown={watch.product.in_stock === null && Boolean(watch.last_scraped_at)}
       />
+      {supportsVariants && (
+        <ChangeVariantSheet
+          open={variantOpen}
+          onOpenChange={setVariantOpen}
+          watchId={watch.id}
+          productId={watch.product_id}
+          productTitle={title}
+          productImage={watch.product.image_url}
+        />
+      )}
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>

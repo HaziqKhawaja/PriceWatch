@@ -14,6 +14,7 @@ import { ProductImage } from "@/components/products/ProductImage";
 import { PriceDisplay } from "./PriceDisplay";
 import { cn } from "@/lib/utils";
 import { ScrapeStatusBadge } from "./ScrapeStatusBadge";
+import { PickVariantLink } from "./PickVariantLink";
 import { StockBadge } from "./StockBadge";
 import type { SortKey, SortState } from "./sortWatches";
 import { TrendCell } from "./TrendCell";
@@ -136,6 +137,7 @@ export function WatchTable({ items, sort, onSort }: Props) {
                     error={w.product.scrape_error}
                     code={w.product.scrape_error_code}
                   />
+                  <PickVariantLink watch={w} />
                 </div>
               </TableCell>
               <TableCell>

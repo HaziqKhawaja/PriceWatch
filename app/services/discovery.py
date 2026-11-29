@@ -48,6 +48,7 @@ from app.scrapers.shopify import (
     page_currency,
     parse_listing_json,
     product_handle,
+    variant_title_suffix,
 )
 from app.services.auth_limits import SlidingWindowLimiter
 from app.services.fetcher import FetchError, FetchResponse, fetch
@@ -593,6 +594,13 @@ def discover(
 # --- response ----------------------------------------------------------------------------
 
 
+def _variant_title(item: StoredItem, variant: ListingVariant | None) -> str:
+    """ "<title> — <variant title>" for a chosen variant (SPEC 20.4)."""
+    if variant is None:
+        return item.title
+    return variant_title_suffix(item.title, variant.title, 2)
+
+
 def _variant_url(url: str, variant_id: str) -> str:
     return f"{url}{'&' if '?' in url else '?'}variant={variant_id}"
 
@@ -753,7 +761,7 @@ def _add_seeded(
             result = ScrapeResult(
                 price=price,
                 in_stock=variant.in_stock if variant is not None else item.in_stock,
-                title=item.title,
+                title=_variant_title(item, variant),
                 external_id=variant.id if variant is not None else None,
                 currency=item.currency,
                 image_url=item.image_url,

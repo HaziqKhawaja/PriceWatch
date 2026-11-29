@@ -98,6 +98,17 @@ def _discovery_isolation() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _variants_isolation() -> Iterator[None]:
+    from app.services import variants
+
+    variants.variants_cache.clear()
+    variants.variants_hits.clear()
+    yield
+    variants.variants_cache.clear()
+    variants.variants_hits.clear()
+
+
+@pytest.fixture(autouse=True)
 def _site_suggest_isolation() -> Iterator[None]:
     from app.services import site_suggest
 

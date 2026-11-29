@@ -6,9 +6,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from app.api.deps import CurrentUser, DbSession
+from app.api.errors import http_error
 from app.models import PriceSnapshot, Product, Watch
 from app.schemas.common import Page
-from app.schemas.product import RetailerRead
+from app.schemas.product import ProductRead, ProductWithWatch, RetailerRead
+from app.schemas.variants import ChangeVariantRequest
 from app.schemas.watch import (
     TrendSparkline,
     WatchCreate,
@@ -16,7 +18,9 @@ from app.schemas.watch import (
     WatchSummaryRead,
     WatchUpdate,
 )
+from app.services import variants
 from app.services.analytics import build_sparkline, snapshots_to_frame
+from app.services.products import AddProductError
 
 router = APIRouter(prefix="/watches", tags=["watches"])
 
@@ -145,3 +149,20 @@ def update_watch(watch_id: int, payload: WatchUpdate, db: DbSession, user: Curre
 def delete_watch(watch_id: int, db: DbSession, user: CurrentUser):
     db.delete(_get_owned(db, user, watch_id))
     db.commit()
+
+
+@router.post("/{watch_id}/variant", response_model=ProductWithWatch)
+def change_variant(watch_id: int, payload: ChangeVariantRequest, db: DbSession, user: CurrentUser):
+    """Move the watch to another variant of its product (SPEC 20.3). Errors: 404, 409
+    variants_unsupported / already_watching, 422 invalid_variant, 429, 502."""
+    try:
+        product, watch = variants.change_variant(db, user, watch_id, payload.variant_id)
+    except LookupError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Watch not found"
+        ) from None
+    except AddProductError as exc:
+        raise http_error(exc) from None
+    return ProductWithWatch.model_validate(
+        {**ProductRead.model_validate(product).model_dump(), "watch": watch}
+    )

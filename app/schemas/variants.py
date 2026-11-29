@@ -1,0 +1,35 @@
+"""Variant picker (SPEC 20.3)."""
+
+from typing import Annotated
+
+from pydantic import BaseModel, Field
+
+from app.schemas.product import Currency, ImageURL, Money
+
+
+class VariantOption(BaseModel):
+    name: str
+    values: list[str]
+
+
+class ProductVariant(BaseModel):
+    id: str
+    title: str
+    # option1..option3 values, in the same order as ProductVariantsRead.options.
+    options: list[str]
+    price: Money
+    in_stock: bool | None
+    image_url: ImageURL = None
+
+
+class ProductVariantsRead(BaseModel):
+    product_id: int
+    title: str
+    currency: Currency
+    current_variant_id: str | None
+    options: list[VariantOption]
+    variants: list[ProductVariant]
+
+
+class ChangeVariantRequest(BaseModel):
+    variant_id: Annotated[str, Field(min_length=1, max_length=64)]

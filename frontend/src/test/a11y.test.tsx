@@ -8,6 +8,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { note, pageOf } from "@/components/notifications/fixtures";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { AddProductDialogProvider } from "@/components/products/AddProductDialogProvider";
+import { ChangeVariantSheet } from "@/components/variants/ChangeVariantSheet";
 import { EditWatchSheet } from "@/components/watches/EditWatchSheet";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LoginPage } from "@/pages/LoginPage";
@@ -297,6 +298,58 @@ describe("accessibility (axe)", () => {
     );
     const dialog = await screen.findByRole("dialog");
     await screen.findByRole("button", { name: "Send verification email" });
+    await expectNoAxeViolations(dialog);
+  });
+
+  it("ChangeVariantSheet open", async () => {
+    server.use(
+      http.get("*/api/v1/products/5/variants", () =>
+        HttpResponse.json({
+          product_id: 5,
+          title: "Basecamp Tent",
+          currency: "USD",
+          current_variant_id: "1",
+          options: [
+            { name: "Size", values: ["2-Person", "4-Person"] },
+            { name: "Color", values: ["Olive", "Sand"] },
+          ],
+          variants: [
+            {
+              id: "1",
+              title: "2-Person / Olive",
+              options: ["2-Person", "Olive"],
+              price: "199.00",
+              in_stock: true,
+            },
+            {
+              id: "2",
+              title: "2-Person / Sand",
+              options: ["2-Person", "Sand"],
+              price: "209.00",
+              in_stock: false,
+            },
+            {
+              id: "3",
+              title: "4-Person / Olive",
+              options: ["4-Person", "Olive"],
+              price: "299.00",
+              in_stock: true,
+            },
+          ],
+        }),
+      ),
+    );
+    renderWithProviders(
+      <ChangeVariantSheet
+        open
+        onOpenChange={() => {}}
+        watchId={9}
+        productId={5}
+        productTitle="Basecamp Tent"
+      />,
+    );
+    const dialog = await screen.findByRole("dialog");
+    await screen.findByRole("radio", { name: "2-Person" });
     await expectNoAxeViolations(dialog);
   });
 

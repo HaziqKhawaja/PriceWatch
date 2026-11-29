@@ -10,6 +10,7 @@ import { RangeTabs } from "@/components/products/RangeTabs";
 import { RecentScrapes } from "@/components/products/RecentScrapes";
 import { StatsCards } from "@/components/products/StatsCards";
 import { WatchActions, WatchBadges } from "@/components/products/WatchActions";
+import { ChangeVariantSheet } from "@/components/variants/ChangeVariantSheet";
 import { EditWatchSheet } from "@/components/watches/EditWatchSheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -45,6 +46,7 @@ export function ProductPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [variantOpen, setVariantOpen] = useState(false);
   const range = parseRange(params.get("range"));
 
   const product = useProduct(productId);
@@ -118,6 +120,10 @@ export function ProductPage() {
                 watch={watch}
                 onEdit={() => setSheetOpen(true)}
                 onCreate={() => setSheetOpen(true)}
+                onChangeVariant={
+                  product.data.supports_variants ? () => setVariantOpen(true) : undefined
+                }
+                variantRequired={product.data.scrape_error_code === "variant_required"}
               />
               <CsvDownloadMenu productId={productId} rangeKey={range} />
             </>
@@ -168,6 +174,18 @@ export function ProductPage() {
           }
           watch={watch}
           onDeleted={() => navigate("/")}
+        />
+      )}
+
+      {product.data && watch && product.data.supports_variants && (
+        <ChangeVariantSheet
+          open={variantOpen}
+          onOpenChange={setVariantOpen}
+          watchId={watch.id}
+          productId={productId}
+          productTitle={product.data.title}
+          productImage={product.data.image_url}
+          onChanged={(moved) => navigate(`/products/${moved.id}`, { replace: true })}
         />
       )}
     </div>

@@ -10,6 +10,7 @@ from app.scrapers.shopify import (
     looks_like_shopify,
     page_currency,
     parse_listing_json,
+    parse_variants_json,
     product_handle,
 )
 from app.services.fetcher import FetchError, FetchResponse
@@ -115,6 +116,29 @@ def test_variant_query_selects_variant():
         False,
         "HOOD-XXL",
     )
+    assert result.title == "Hoodie \u2014 XXL"  # multi-variant product: title + variant (20.4)
+
+
+@responses.activate
+def test_variant_title_not_suffixed_for_single_or_default_variant():
+    body = json.dumps(
+        {
+            "title": "Mug",
+            "variants": [{"id": 1, "title": "Default Title", "price": 100, "available": True}],
+        }
+    )
+    assert ShopifyScraper().parse_product_json(body, variant="1").title == "Mug"
+    two = json.dumps(
+        {
+            "title": "Mug",
+            "variants": [
+                {"id": 1, "title": "Default Title", "price": 100},
+                {"id": 2, "title": "Big", "price": 100},
+            ],
+        }
+    )
+    assert ShopifyScraper().parse_product_json(two, variant="1").title == "Mug"
+    assert ShopifyScraper().parse_product_json(two, variant="2").title == "Mug \u2014 Big"
 
 
 @responses.activate
@@ -264,3 +288,108 @@ def test_parse_listing_json_unknown_stock():
 def test_parse_listing_json_rejects_unusable_bodies(body):
     with pytest.raises(ParseError):
         parse_listing_json(body, "https://shop.example")
+
+
+def js_body(**overrides) -> str:
+    data = {
+        "title": " Tent ",
+        "featured_image": "//cdn.example/tent.png",
+        "options": [
+            {"name": "Size", "position": 1, "values": ["S", "L"]},
+            {"name": "Color", "position": 2, "values": ["Red", "Blue"]},
+        ],
+        "variants": [
+            {
+                "id": 1,
+                "title": "S / Red",
+                "option1": "S",
+                "option2": "Red",
+                "price": 1999,
+                "available": True,
+                "sku": " T-1 ",
+            },
+            {
+                "id": 2,
+                "title": "L / Blue",
+                "option1": "L",
+                "option2": "Blue",
+                "price": "2500",
+                "available": False,
+                "sku": "",
+                "featured_image": {"src": "/v2.png"},
+            },
+        ],
+    }
+    data.update(overrides)
+    return json.dumps(data)
+
+
+def test_parse_variants_object_options():
+    data = parse_variants_json(js_body(), "http://store.example/products/tent.js")
+    assert data.title == "Tent"
+    assert data.options == (("Size", ("S", "L")), ("Color", ("Red", "Blue")))
+    first, second = data.variants
+    assert (first.id, first.title, first.options) == ("1", "S / Red", ("S", "Red"))
+    assert (first.price, first.available, first.sku) == (Decimal("19.99"), True, "T-1")
+    assert first.image_url == "http://cdn.example/tent.png"  # product image fallback, absolute
+    assert (second.price, second.available, second.sku) == (Decimal("25.00"), False, None)
+    assert second.image_url == "http://store.example/v2.png"
+
+
+def test_parse_variants_string_options_and_missing_values():
+    data = parse_variants_json(js_body(options=["Size", "Color"]))
+    assert data.options == (("Size", ("S", "L")), ("Color", ("Red", "Blue")))
+    assert data.variants[0].image_url == "//cdn.example/tent.png"  # no base: not normalized
+    data = parse_variants_json(js_body(options=[{"name": "Size"}, {"name": " "}]))
+    assert data.options == (("Size", ("S", "L")), ("Option 2", ("Red", "Blue")))
+
+
+def test_parse_variants_missing_options_key():
+    data = parse_variants_json(js_body(options=None))
+    assert data.options == ()
+    assert data.variants[0].options == ()
+
+
+def test_parse_variants_default_title_dropped():
+    body = json.dumps(
+        {
+            "title": "Mug",
+            "options": [{"name": "Title", "values": ["Default Title"]}],
+            "variants": [
+                {"id": 9, "title": "Default Title", "option1": "Default Title", "price": 5}
+            ],
+        }
+    )
+    data = parse_variants_json(body)
+    assert data.options == ()
+    assert data.variants[0].options == ()
+    # A real option that happens to be called Title is kept.
+    real = body.replace("Default Title", "Gift")
+    assert parse_variants_json(real).options == (("Title", ("Gift",)),)
+
+
+def test_parse_variants_skips_bad_prices():
+    body = js_body(
+        variants=[
+            {"id": 1, "title": "A", "option1": "S", "option2": "Red", "price": None},
+            {"id": 2, "title": "B", "option1": "L", "option2": "Blue", "price": 100},
+            {"title": "no id", "price": 100},
+        ]
+    )
+    assert [v.id for v in parse_variants_json(body).variants] == ["2"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "not json",
+        "[]",
+        json.dumps({"title": "T", "variants": "x"}),
+        json.dumps({"title": " ", "variants": [{"id": 1, "price": 1}]}),
+        json.dumps({"title": "T", "variants": [{"id": 1, "price": "abc"}]}),
+        json.dumps({"title": "T", "variants": []}),
+    ],
+)
+def test_parse_variants_errors(body):
+    with pytest.raises(ParseError):
+        parse_variants_json(body)

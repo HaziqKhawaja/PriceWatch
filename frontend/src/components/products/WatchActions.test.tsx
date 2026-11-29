@@ -62,3 +62,34 @@ describe("WatchActions", () => {
     expect(screen.queryByText("Restock alerts")).not.toBeInTheDocument();
   });
 });
+
+describe("WatchActions variant button", () => {
+  it("shows Change variant (outline) only when a handler is given", async () => {
+    const onChangeVariant = vi.fn();
+    const { rerender } = renderWithProviders(
+      <WatchActions
+        watch={watch}
+        onEdit={vi.fn()}
+        onCreate={vi.fn()}
+        onChangeVariant={onChangeVariant}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Change variant" }));
+    expect(onChangeVariant).toHaveBeenCalledTimes(1);
+    rerender(<WatchActions watch={watch} onEdit={vi.fn()} onCreate={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /variant/i })).not.toBeInTheDocument();
+  });
+
+  it("reads Pick a variant when a variant is required", () => {
+    renderWithProviders(
+      <WatchActions
+        watch={watch}
+        onEdit={vi.fn()}
+        onCreate={vi.fn()}
+        onChangeVariant={vi.fn()}
+        variantRequired
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Pick a variant" })).toBeInTheDocument();
+  });
+});

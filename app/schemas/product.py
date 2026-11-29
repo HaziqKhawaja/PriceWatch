@@ -80,6 +80,7 @@ class ProductRead(BaseModel):
     scrape_error_code: str | None
     scrape_error: str | None
     next_scrape_at: datetime | None
+    supports_variants: bool
 
 
 class ProductWithWatch(ProductRead):

@@ -18,6 +18,7 @@ class Variant:
     title: str
     price: Decimal
     available: bool
+    options: tuple[str, ...]  # option1..option3 values, in the order of Product.option_names
 
 
 @dataclass(frozen=True)
@@ -26,27 +27,53 @@ class Product:
     handle: str
     title: str
     variants: tuple[Variant, ...]
+    option_names: tuple[str, ...]
 
 
-def _product(item_id: int, handle: str, title: str, rows: list[tuple[str, str, bool]]) -> Product:
+def _product(
+    item_id: int,
+    handle: str,
+    title: str,
+    rows: list[tuple[str, str, bool]],
+    option: str = "Title",
+) -> Product:
+    """One option group: each row's name is the option value ("Default Title" if single)."""
     variants = tuple(
-        Variant(item_id * 100 + n, name, Decimal(price), available)
+        Variant(item_id * 100 + n, name, Decimal(price), available, (name,))
         for n, (name, price, available) in enumerate(rows, start=1)
     )
-    return Product(item_id, handle, title, variants)
+    return Product(item_id, handle, title, variants, (option,))
+
+
+def _tent() -> Product:
+    """Two options (Size x Color): 4-Person/Sand is not made, 4-Person/Olive is sold out."""
+    rows = [
+        ("2-Person", "Olive", "199.00", True),
+        ("2-Person", "Sand", "204.00", True),
+        ("4-Person", "Olive", "299.00", False),
+    ]
+    variants = tuple(
+        Variant(2007 * 100 + n, f"{size} / {color}", Decimal(price), available, (size, color))
+        for n, (size, color, price, available) in enumerate(rows, start=1)
+    )
+    return Product(2007, "basecamp-tent", "Basecamp Tent", variants, ("Size", "Color"))
 
 
 PRODUCTS: dict[str, Product] = {
     p.handle: p
     for p in (
         _product(
-            2001, "ridge-trail-backpack", "Ridge Trail Backpack", [("Default", "59.00", True)]
+            2001,
+            "ridge-trail-backpack",
+            "Ridge Trail Backpack",
+            [("Default Title", "59.00", True)],
         ),
         _product(
             2002,
             "cedar-wool-beanie",
             "Cedar Wool Beanie",
             [("Gray", "24.00", True), ("Navy", "24.00", True)],
+            "Color",
         ),
         _product(
             2003,
@@ -58,27 +85,36 @@ PRODUCTS: dict[str, Product] = {
                 ("L", "94.00", True),
                 ("XL", "99.00", False),
             ],
+            "Size",
         ),
-        _product(2004, "harbor-canvas-tote", "Harbor Canvas Tote", [("Default", "32.50", True)]),
+        _product(
+            2004, "harbor-canvas-tote", "Harbor Canvas Tote", [("Default Title", "32.50", True)]
+        ),
         _product(
             2005,
             "alpine-trail-shoes",
             "Alpine Trail Shoes",
             [("8", "119.00", True), ("10", "119.00", False), ("12", "129.00", True)],
+            "Size",
         ),
-        _product(2006, "ember-camp-mug", "Ember Camp Mug", [("Default", "18.00", True)]),
+        _product(2006, "ember-camp-mug", "Ember Camp Mug", [("Default Title", "18.00", True)]),
+        _tent(),
     )
 }
 
 COLLECTIONS: dict[str, tuple[str, ...]] = {
     "all": tuple(PRODUCTS),
     "outerwear": ("summit-fleece-jacket", "alpine-trail-shoes"),
-    "camp": ("ridge-trail-backpack", "ember-camp-mug"),
+    "camp": ("ridge-trail-backpack", "ember-camp-mug", "basecamp-tent"),
 }
 
 
 def _image(origin: str, product: Product) -> str:
     return f"{origin}/images/{product.item_id}.png"
+
+
+def _option_fields(variant: Variant) -> dict[str, str]:
+    return {f"option{n}": value for n, value in enumerate(variant.options, start=1)}
 
 
 def products_json(handles: tuple[str, ...], origin: str, limit: int) -> dict:
@@ -96,6 +132,7 @@ def products_json(handles: tuple[str, ...], origin: str, limit: int) -> dict:
                         "price": f"{v.price:.2f}",
                         "available": v.available,
                         "sku": f"DS-{v.variant_id}",
+                        **_option_fields(v),
                     }
                     for v in p.variants
                 ],
@@ -104,6 +141,14 @@ def products_json(handles: tuple[str, ...], origin: str, limit: int) -> dict:
             for p in products
         ]
     }
+
+
+def _uniq(product: Product, position: int) -> list[Variant]:
+    """One variant per distinct value of option `position`, in first-seen order."""
+    seen: dict[str, Variant] = {}
+    for v in product.variants:
+        seen.setdefault(v.options[position - 1], v)
+    return list(seen.values())
 
 
 def product_js(product: Product, origin: str) -> dict:
@@ -115,6 +160,10 @@ def product_js(product: Product, origin: str) -> dict:
         "handle": product.handle,
         "featured_image": image,
         "images": [image],
+        "options": [
+            {"name": name, "position": n, "values": [v.options[n - 1] for v in _uniq(product, n)]}
+            for n, name in enumerate(product.option_names, start=1)
+        ],
         "variants": [
             {
                 "id": v.variant_id,
@@ -123,6 +172,7 @@ def product_js(product: Product, origin: str) -> dict:
                 "available": v.available,
                 "sku": f"DS-{v.variant_id}",
                 "featured_image": None,
+                **_option_fields(v),
             }
             for v in product.variants
         ],

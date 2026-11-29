@@ -23,6 +23,7 @@ const PRODUCT: ProductWithWatch = {
   scrape_error_code: null,
   scrape_error: null,
   next_scrape_at: null,
+  supports_variants: false,
   last_scraped_at: "2026-11-27T08:00:00Z",
   created_at: "2026-11-27T08:00:00Z",
   watch: { id: 5, target_price: null, notify_on_restock: false, active: true },

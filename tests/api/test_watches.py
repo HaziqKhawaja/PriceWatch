@@ -88,6 +88,7 @@ def test_create(client, auth_headers, product):
         "scrape_error_code": None,
         "scrape_error": None,
         "next_scrape_at": None,
+        "supports_variants": False,
     }
 
 

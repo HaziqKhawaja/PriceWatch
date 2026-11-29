@@ -211,6 +211,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/{product_id}/variants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Product Variants
+         * @description The Shopify variant list for the picker (SPEC 20.3). Errors use the 16.7 shape:
+         *     409 variants_unsupported / variants_unavailable, 429 rate_limited, 502 fetch errors.
+         */
+        get: operations["get_product_variants_api_v1_products__product_id__variants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/products/{product_id}/history": {
         parameters: {
             query?: never;
@@ -313,6 +334,27 @@ export interface paths {
         head?: never;
         /** Update Watch */
         patch: operations["update_watch_api_v1_watches__watch_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/watches/{watch_id}/variant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Variant
+         * @description Move the watch to another variant of its product (SPEC 20.3). Errors: 404, 409
+         *     variants_unsupported / already_watching, 422 invalid_variant, 429, 502.
+         */
+        post: operations["change_variant_api_v1_watches__watch_id__variant_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/notifications": {
@@ -475,6 +517,11 @@ export interface components {
             client_id?: string | null;
             /** Client Secret */
             client_secret?: string | null;
+        };
+        /** ChangeVariantRequest */
+        ChangeVariantRequest: {
+            /** Variant Id */
+            variant_id: string;
         };
         /** DiscoverRequest */
         DiscoverRequest: {
@@ -729,6 +776,41 @@ export interface components {
             scrape_error: string | null;
             /** Next Scrape At */
             next_scrape_at: string | null;
+            /** Supports Variants */
+            supports_variants: boolean;
+        };
+        /** ProductVariant */
+        ProductVariant: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Options */
+            options: string[];
+            /** Price */
+            price: string;
+            /** In Stock */
+            in_stock: boolean | null;
+            /** Image Url */
+            image_url?: string | null;
+        };
+        /** ProductVariantsRead */
+        ProductVariantsRead: {
+            /** Product Id */
+            product_id: number;
+            /** Title */
+            title: string;
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "USD" | "CAD";
+            /** Current Variant Id */
+            current_variant_id: string | null;
+            /** Options */
+            options: components["schemas"]["VariantOption"][];
+            /** Variants */
+            variants: components["schemas"]["ProductVariant"][];
         };
         /** ProductWithWatch */
         ProductWithWatch: {
@@ -770,6 +852,8 @@ export interface components {
             scrape_error: string | null;
             /** Next Scrape At */
             next_scrape_at: string | null;
+            /** Supports Variants */
+            supports_variants: boolean;
             watch: components["schemas"]["WatchSummary"];
         };
         /** RetailerCreate */
@@ -983,6 +1067,13 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** VariantOption */
+        VariantOption: {
+            /** Name */
+            name: string;
+            /** Values */
+            values: string[];
+        };
         /** VerifyEmail */
         VerifyEmail: {
             /** Token */
@@ -1037,6 +1128,8 @@ export interface components {
             scrape_error: string | null;
             /** Next Scrape At */
             next_scrape_at: string | null;
+            /** Supports Variants */
+            supports_variants: boolean;
         };
         /** WatchRead */
         WatchRead: {
@@ -1575,6 +1668,37 @@ export interface operations {
             };
         };
     };
+    get_product_variants_api_v1_products__product_id__variants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                product_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductVariantsRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_history_api_v1_products__product_id__history_get: {
         parameters: {
             query?: {
@@ -1828,6 +1952,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WatchRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_variant_api_v1_watches__watch_id__variant_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watch_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeVariantRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductWithWatch"];
                 };
             };
             /** @description Validation Error */

@@ -4,9 +4,12 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import func, select
 
 from app.api.deps import CurrentUser, DbSession
+from app.api.errors import http_error
 from app.models import Product, Retailer
 from app.schemas.common import Page
 from app.schemas.product import ProductCreate, ProductRead, ProductWithWatch
+from app.schemas.variants import ProductVariantsRead
+from app.services import variants
 from app.services.products import AddProductError, add_product_for_user
 
 router = APIRouter(prefix="/products", tags=["products"])
@@ -56,3 +59,16 @@ def get_product(product_id: int, db: DbSession, user: CurrentUser):
     if product is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
     return product
+
+
+@router.get("/{product_id}/variants", response_model=ProductVariantsRead)
+def get_product_variants(product_id: int, db: DbSession, user: CurrentUser):
+    """The Shopify variant list for the picker (SPEC 20.3). Errors use the 16.7 shape:
+    409 variants_unsupported / variants_unavailable, 429 rate_limited, 502 fetch errors."""
+    product = db.get(Product, product_id)
+    if product is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    try:
+        return variants.get_variants(db, user, product)
+    except AddProductError as exc:
+        raise http_error(exc) from None

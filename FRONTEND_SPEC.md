@@ -572,6 +572,39 @@ The same form, in create mode, backs **Watch this product** (`POST /watches`). A
 - Confirming calls `POST /email/unsubscribe?token=…`, then shows "Email alerts are off for \<title\>" ("Email alerts are off" when the watch is gone), or the server's error with a "Try again" button.
 - A missing token shows "This unsubscribe link is invalid." with no button and no API call.
 
+### 7.9 Change variant sheet (SPEC 20)
+
+Shown only for products with `supports_variants` that the user watches.
+
+**Entry points**
+- **Product page:** a "Change variant" outline button next to "Edit watch". When the product's `scrape_error_code` is `variant_required`, the button reads **Pick a variant** and uses the primary style.
+- **Watchlist row menu** (table and mobile card): a "Change variant" item ("Pick a variant" for `variant_required`), placed after "Edit watch".
+- **Watchlist status:** a `variant_required` row with `supports_variants` shows a small "Pick a variant" link button next to its status badge. It opens the same sheet.
+
+**Layout:** `components/variants/ChangeVariantSheet.tsx`. A right-hand `Sheet` on `sm+` (max width `sm:max-w-md`) and a bottom sheet on phones (`side="bottom"`, `max-h-[85vh]`, scrollable). Title "Change variant"; the description is the product title.
+
+**Loading:** opening calls `GET /products/{id}/variants` (TanStack Query key `["products", id, "variants"]`, `staleTime` 5 min, fetched only while open). It shows skeleton chips while pending. Errors show an inline `Alert` with the server message and a "Try again" button; a 429 shows the message only.
+
+**Option groups** (when `options` is non-empty):
+- Each group is a `fieldset` with a `legend` (the option name) holding a row of chip-style **native radio inputs** (visually styled labels, so arrow keys and screen readers work).
+- The current variant's values are preselected. With no current variant, nothing is preselected and the confirm button is disabled until every group has a value.
+- A value is **disabled** when no variant exists for it combined with the other groups' current selections. Changing a group drops any selection in the other groups that no longer matches a variant.
+- A sold-out variant (`in_stock === false`) stays selectable (users may want restock alerts), and its chip gets a muted strikethrough style.
+
+**Fallback list** (when `options` is empty but there are several variants): a radio list of variant titles with price.
+
+**Single variant:** the text "This product has only one variant." and no confirm button.
+
+**Summary** (once a full combination is chosen): the variant image (`ProductImage` size `md`, falling back to the product image), the variant title, the price (`formatMoney` with `currency`) and `StockBadge`. The current variant shows a "Currently tracking" badge.
+
+**Confirm:** "Track this variant", disabled when it is the current variant or while the request is pending. It sends `POST /watches/{watch_id}/variant {variant_id}`. On success:
+- toast "Now tracking <variant title>";
+- seed the new product's detail cache and invalidate `["watches"]`, `["products"]`, `["product"]`, `["history"]` and `["trends"]`;
+- close the sheet;
+- on the product page, navigate (replace) to `/products/<new product id>`.
+
+Errors toast the server message (409 `already_watching`, 422, 502) and keep the sheet open.
+
 ## 8. Design System
 
 ### 8.1 Direction
@@ -671,6 +704,7 @@ Direction is never shown by color alone. Price changes always have a ▲/▼ gly
 | Images | Thumbnail renders from `image_url`; placeholder on null and on `error` event (watchlist row, card, product header, discovery card) |
 | ProductPage | Range tabs change the `days` param and URL; target line shown only with a target; < 2 points message; 404 state; CSV link hrefs |
 | EditWatchSheet | Sends only changed fields; clearing sends `null`; webhook 422 shown on field; delete confirm flow; create mode with 409 fallback |
+| ChangeVariantSheet | Entry points shown only with `supports_variants`; "Pick a variant" label for `variant_required`; current values preselected; impossible combos disabled; sold-out selectable; fallback list; single-variant message; confirm disabled on current; success toast + navigate on product page; error toast keeps sheet open; radio a11y (axe) |
 | Notifications | Unread count badge; polling toast when count rises (fake timers); mark read optimistic; tabs; webhook failure tooltip |
 
 **Coverage gate:** 80% lines/statements in `vitest.config.ts` (`coverage.thresholds`). The gate excludes `src/components/ui/**` (generated shadcn code), `src/api/schema.d.ts`, `main.tsx` and test files.
@@ -766,6 +800,7 @@ Each milestone is its own branch off `main` and merges before the next one start
 | G1 | Product images | §7.2/§7.4 image changes (SPEC 19, milestone G1) | Mock products show thumbnails in the watchlist and product header; placeholder on missing images; CSP unchanged |
 | G2 | Browse a website | §7.3.1 (SPEC 19, milestone G2) | Browsing a mock listing page shows the grid; adding a selection (including a variant) lands in the watchlist |
 | G3 | Site suggestions | §7.3.1 company name suggestions (SPEC 19.11, milestone G3) | Typing "shop" suggests the seeded mock store; picking it opens the grid |
+| V1 | Variant picker | §7.9 (SPEC 20, milestone V1) | Changing a DeltaShop tent variant from the product page and from the watchlist moves the watch with its settings |
 
 ## 15. Future Work & Open Questions
 

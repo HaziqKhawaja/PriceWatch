@@ -627,6 +627,54 @@
         }
       }
     },
+    "/api/v1/products/{product_id}/variants": {
+      "get": {
+        "tags": [
+          "products"
+        ],
+        "summary": "Get Product Variants",
+        "description": "The Shopify variant list for the picker (SPEC 20.3). Errors use the 16.7 shape:\n409 variants_unsupported / variants_unavailable, 429 rate_limited, 502 fetch errors.",
+        "operationId": "get_product_variants_api_v1_products__product_id__variants_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Product Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductVariantsRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/products/{product_id}/history": {
       "get": {
         "tags": [
@@ -1141,6 +1189,64 @@
         }
       }
     },
+    "/api/v1/watches/{watch_id}/variant": {
+      "post": {
+        "tags": [
+          "watches"
+        ],
+        "summary": "Change Variant",
+        "description": "Move the watch to another variant of its product (SPEC 20.3). Errors: 404, 409\nvariants_unsupported / already_watching, 422 invalid_variant, 429, 502.",
+        "operationId": "change_variant_api_v1_watches__watch_id__variant_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "watch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Watch Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeVariantRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductWithWatch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notifications": {
       "get": {
         "tags": [
@@ -1570,6 +1676,21 @@
           "password"
         ],
         "title": "Body_login_api_v1_auth_login_post"
+      },
+      "ChangeVariantRequest": {
+        "properties": {
+          "variant_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Variant Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "variant_id"
+        ],
+        "title": "ChangeVariantRequest"
       },
       "DiscoverRequest": {
         "properties": {
@@ -2370,6 +2491,10 @@
               }
             ],
             "title": "Next Scrape At"
+          },
+          "supports_variants": {
+            "type": "boolean",
+            "title": "Supports Variants"
           }
         },
         "type": "object",
@@ -2388,9 +2513,119 @@
           "scrape_status",
           "scrape_error_code",
           "scrape_error",
-          "next_scrape_at"
+          "next_scrape_at",
+          "supports_variants"
         ],
         "title": "ProductRead"
+      },
+      "ProductVariant": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price"
+          },
+          "in_stock": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Stock"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "options",
+          "price",
+          "in_stock"
+        ],
+        "title": "ProductVariant"
+      },
+      "ProductVariantsRead": {
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "title": "Product Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "CAD"
+            ],
+            "title": "Currency"
+          },
+          "current_variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Variant Id"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/VariantOption"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/ProductVariant"
+            },
+            "type": "array",
+            "title": "Variants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "product_id",
+          "title",
+          "currency",
+          "current_variant_id",
+          "options",
+          "variants"
+        ],
+        "title": "ProductVariantsRead"
       },
       "ProductWithWatch": {
         "properties": {
@@ -2523,6 +2758,10 @@
             ],
             "title": "Next Scrape At"
           },
+          "supports_variants": {
+            "type": "boolean",
+            "title": "Supports Variants"
+          },
           "watch": {
             "$ref": "#/components/schemas/WatchSummary"
           }
@@ -2544,6 +2783,7 @@
           "scrape_error_code",
           "scrape_error",
           "next_scrape_at",
+          "supports_variants",
           "watch"
         ],
         "title": "ProductWithWatch"
@@ -3188,6 +3428,27 @@
         ],
         "title": "ValidationError"
       },
+      "VariantOption": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Values"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "values"
+        ],
+        "title": "VariantOption"
+      },
       "VerifyEmail": {
         "properties": {
           "token": {
@@ -3351,6 +3612,10 @@
               }
             ],
             "title": "Next Scrape At"
+          },
+          "supports_variants": {
+            "type": "boolean",
+            "title": "Supports Variants"
           }
         },
         "type": "object",
@@ -3365,7 +3630,8 @@
           "scrape_status",
           "scrape_error_code",
           "scrape_error",
-          "next_scrape_at"
+          "next_scrape_at",
+          "supports_variants"
         ],
         "title": "WatchProduct"
       },

@@ -31,6 +31,7 @@ function makeSummary(overrides: Partial<WatchSummary> = {}): WatchSummary {
       scrape_error_code: null,
       scrape_error: null,
       next_scrape_at: null,
+      supports_variants: false,
     },
     target_price: "35.00",
     notify_on_restock: false,

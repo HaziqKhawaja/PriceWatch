@@ -22,6 +22,7 @@ const OK_SCRAPE = {
   scrape_error_code: null,
   scrape_error: null,
   next_scrape_at: null,
+  supports_variants: false,
 } as const;
 
 function watch(
@@ -149,6 +150,7 @@ describe("WatchlistPage scrape state", () => {
         scrape_error_code: "blocked",
         scrape_error: "Store returned 403",
         next_scrape_at: null,
+        supports_variants: false,
       },
     });
     serve([flaky]);

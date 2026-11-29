@@ -1,4 +1,4 @@
-import { Eye, Pencil } from "lucide-react";
+import { Eye, Pencil, Shapes } from "lucide-react";
 import type { Watch } from "@/api/queries/watches";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,10 +33,16 @@ export function WatchActions({
   watch,
   onEdit,
   onCreate,
+  onChangeVariant,
+  variantRequired = false,
 }: {
   watch: Watch | null | undefined;
   onEdit: () => void;
   onCreate: () => void;
+  /** Shown only for watched products that support variants (SPEC 20.2). */
+  onChangeVariant?: () => void;
+  /** The product's scrape failed with `variant_required`: make the picker the primary action. */
+  variantRequired?: boolean;
 }) {
   if (watch === undefined)
     return <Skeleton className="h-9 w-40" data-testid="watch-actions-loading" />;
@@ -51,9 +57,21 @@ export function WatchActions({
   }
 
   return (
-    <Button variant="outline" size="sm" onClick={onEdit}>
-      <Pencil aria-hidden="true" />
-      Edit watch
-    </Button>
+    <>
+      {onChangeVariant && (
+        <Button
+          variant={variantRequired ? "default" : "outline"}
+          size="sm"
+          onClick={onChangeVariant}
+        >
+          <Shapes aria-hidden="true" />
+          {variantRequired ? "Pick a variant" : "Change variant"}
+        </Button>
+      )}
+      <Button variant="outline" size="sm" onClick={onEdit}>
+        <Pencil aria-hidden="true" />
+        Edit watch
+      </Button>
+    </>
   );
 }

@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     SITE_SUGGEST_PROVIDER: Literal["none", "logodev"] = "none"
     SITE_SUGGEST_API_KEY: str = Field(default="", repr=False)
     SITE_SUGGEST_RATE_LIMIT_PER_MINUTE: int = 60
+    VARIANTS_RATE_LIMIT_PER_HOUR: int = 30
     SITE_SUGGEST_CACHE_HOURS: int = 24
     ADMIN_EMAIL: str | None = None
     ADMIN_PASSWORD: str | None = None

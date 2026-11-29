@@ -22,11 +22,14 @@ TRACKING_PARAMS = frozenset({"fbclid", "gclid", "ref", "ref_", "tag"})
 class AddProductError(Exception):
     """Adding a product failed for a reason the user can act on (spec 16.7)."""
 
-    def __init__(self, code: str, message: str, status: int = 400):
+    def __init__(
+        self, code: str, message: str, status: int = 400, retry_after: float | None = None
+    ):
         super().__init__(message)
         self.code = code
         self.message = message
         self.status = status
+        self.retry_after = retry_after  # seconds; set on 429 errors (Retry-After)
 
 
 _FETCH_ERRORS: dict[str, tuple[str, int, str]] = {

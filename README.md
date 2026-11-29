@@ -12,6 +12,7 @@ PriceWatch is an e-commerce price and stock tracker built with FastAPI, SQLAlche
 - Product images: scrapers capture each product's image (structured data, Shopify, `og:image`); the API only exposes a signed same-origin `/api/v1/images/<token>` path, served by an SSRF-guarded, size-capped, cached proxy.
 - Website discovery: paste a store's homepage, category or search page and PriceWatch lists the products it finds (Shopify `products.json`, then schema.org data on the page, then the product sitemap, so plain store homepages work), within a 20 s budget and at most 60 items. Items the budget couldn't price show "Price after adding". Pick some and they are watched in one request: priced items are seeded from the data already fetched, unpriced ones are created without a price and the scheduler prices them within a few minutes (no per-product scrapes while adding).
 - Store name search: type a store name ("anker") in the discovery field and pick a suggestion. Suggestions come from stores already known to PriceWatch plus, optionally, Logo.dev brand search (`SITE_SUGGEST_PROVIDER=logodev`; its free plan requires showing "Logos provided by Logo.dev", which the web app does). Marketplaces, social sites and non-US/CA country domains are never suggested.
+- Variant picker: for Shopify stores, a watched product gets a **Change variant** action (product page and watchlist row menu) that opens a side sheet to pick size, colour and so on, showing each variant's price and stock before confirming. Each variant is its own product, so the watch moves to the chosen variant and keeps its target price and alert settings (the price alert re-arms). It also fixes the "variant required" dead end: such products show **Pick a variant**.
 - CSV export of raw or normalized price history.
 - JWT authentication with `user` and `admin` roles: bearer tokens for API clients, httpOnly cookie sessions with CSRF protection and sliding renewal for the web app.
 - Web frontend: React + TypeScript dashboard with a watchlist, price-history charts, watch editing, and an alerts inbox.
@@ -160,6 +161,7 @@ Loaded from the environment (and `.env`) by `app/config.py`. Defaults below are 
 | `SITE_SUGGEST_PROVIDER` | `none` | External store-name search: `none` (known stores only) or `logodev` |
 | `SITE_SUGGEST_API_KEY` | empty | Logo.dev secret key (`sk_...`); required for `logodev` (startup fails in production without it). Never logged |
 | `SITE_SUGGEST_RATE_LIMIT_PER_MINUTE` | `60` | Store searches per user per minute |
+| `VARIANTS_RATE_LIMIT_PER_HOUR` | `30` | Live variant-list fetches per user per hour (cache hits don't count) |
 | `SITE_SUGGEST_CACHE_HOURS` | `24` | How long external suggestions are cached per query |
 | `ADMIN_EMAIL` | unset | Admin seeded at startup (skipped if unset) |
 | `ADMIN_PASSWORD` | unset | Password for the seeded admin |
@@ -300,5 +302,6 @@ From SPEC.md section 15:
 - Some stores publish no stock data; their products have unknown stock and no restock alerts.
 - JavaScript-rendered prices are unsupported.
 - Website discovery: gzipped sitemaps (`.gz`) are skipped, and at most two sitemap files are read per run (one root, one index child chosen by product-likeness and the page's locale). Products found only in a sitemap get a title from the sitemap or the URL slug and are priced one product fetch at a time at the store's rate limit (5 s for a new store), so only a few get a price within the 20 s budget; the rest show "Price after adding" and are priced by the scheduler once added. Amazon and Best Buy can't be browsed; pages that render their grid with JavaScript and publish no structured data or sitemap return nothing. The result cache and rate limiter are in memory (one worker).
+- Variant picker: Shopify stores only (generic stores keep the "paste the URL of a specific variant" message). Pasting a multi-price Shopify product URL in the Add Product dialog still fails with `variant_required`; add it from Browse a website and pick a variant instead. Variants left behind by a change (and products of deleted watches) keep being scraped. The variant cache (10 minutes) and rate limiter are in memory (one worker).
 - The scheduler is in-process, so multiple API replicas would run duplicate jobs.
 - Set a real `JWT_SECRET` and admin password outside local dev.

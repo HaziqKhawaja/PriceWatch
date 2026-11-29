@@ -22,6 +22,8 @@ PriceWatch is a REST API that tracks price and stock of products across retailer
 16. [Real Retailer Scraping (v2)](#16-real-retailer-scraping-v2)
 17. [Production Deployment](#17-production-deployment)
 18. [Email Alerts](#18-email-alerts)
+19. [Website Product Discovery](#19-website-product-discovery)
+20. [Variant Picker](#20-variant-picker)
 
 ---
 
@@ -1701,3 +1703,93 @@ At most 8 suggestions are returned.
 **G3 — Site suggestions.** Covers 19.11 and FRONTEND_SPEC 7.3.1 "Company name suggestions", plus `.env.example` and README updates. It depends on G1 (image proxy for logos) and G2 (the Browse tab). Done when tests and lint pass and the 19.11 live check passes.
 
 The API contract (19.3 schemas) is fixed first, so backend and frontend work on G2 can run in parallel against `openapi.json`.
+
+## 20. Variant Picker
+
+### 20.1 Goals and decisions
+
+- A watched product whose store sells several variants (size, colour…) gets a **Change variant** action on the product page and in the watchlist row menu. It opens a side sheet where the user picks one option per group (Size, Color…) and sees that variant's price and stock before confirming.
+- It fixes the G4 dead end: a multi-price product added from a sitemap fails its first scrape with `variant_required`, and the user had to delete it and paste a variant URL. Such products now show **Pick a variant** instead.
+- **Shopify stores only.** One `/products/<handle>.js` fetch lists every variant with its options, price and stock, and `?variant=<id>` URLs are tracked reliably. Generic structured-data stores keep the 16.7 `variant_required` message ("paste the URL of a specific variant").
+- **Each variant is its own product** (its own URL `…/products/<handle>?variant=<id>`, snapshots and history), as today.
+- **Changing variant moves the watch.** The watch points at the chosen variant's product. Target price, restock/email/webhook settings and `active` carry over. The price alert re-arms (`price_alert_active = false`). Past notifications stay on the watch. The chart shows the new variant's history, which is empty if nobody tracked it before.
+- No migration.
+
+### 20.2 Eligibility (`supports_variants`)
+
+`ProductRead` and `WatchProduct` gain a computed `supports_variants: bool`. It is true when the product's retailer has `scraper_key == "shopify"` and the URL has a `/products/<handle>` path (`product_handle(url)`). Headless Shopify stores whose `.js` endpoint is missing are detected as `generic`, so they are not eligible. A Shopify product with a single variant is still eligible, and the sheet explains there is nothing to change.
+
+### 20.3 API
+
+**`GET /api/v1/products/{product_id}/variants` → `ProductVariantsRead`** (any signed-in user, like `GET /products/{id}`).
+
+```
+ProductVariantsRead {
+  product_id: int
+  title: str                    # the Shopify product title (no variant suffix)
+  currency: "USD" | "CAD"       # the product's currency (.js publishes none)
+  current_variant_id: str|null  # ?variant= of this product's URL; the only variant's id when there is one; else null
+  options: [{ name: str, values: [str] }]          # Shopify option groups, in store order; [] when the product only has "Title"/"Default Title"
+  variants: [{ id: str, title: str, options: [str], price: Money, in_stock: bool|null, image_url: ImageURL }]
+}
+```
+
+- `variants[].options` holds `option1..option3` in the same order as `options`. Variants with unreadable prices are skipped. Zero usable variants → `409 variants_unavailable`.
+- **Fetching:** one `.js` fetch through the normal fetcher with the retailer's domain and `rate_limit_seconds` (robots, SSRF pinning and block detection as for scrapes). A retailer in cooldown or inactive → the 16.7 errors (`_check_retailer_usable`). A blocked response sets the retailer cooldown (`mark_blocked`). Fetch errors map through `map_scrape_error`. A `.js` 404 (headless store) → `409 variants_unavailable` "This store doesn't publish its variants."
+- Not eligible (20.2) → `409 variants_unsupported` "Variant picking is only available for Shopify stores."
+- **Cache:** an in-memory LRU keyed by the product's base URL (origin + `/products/<handle>`), so every variant of a product shares one entry. The TTL is 10 minutes, with at most 500 entries.
+- **Rate limit:** live fetches (cache misses) count against `VARIANTS_RATE_LIMIT_PER_HOUR` (default 30) per user. Over the limit → `429 rate_limited` with `Retry-After`. Cache hits are free.
+- Errors use the `{code, message}` detail shape of 16.7.
+
+**`POST /api/v1/watches/{watch_id}/variant` `{ variant_id: str }` → `ProductWithWatch`** (the target product plus the moved watch).
+
+1. The watch must belong to the user (else 404). Its product must be eligible (else `409 variants_unsupported`).
+2. Load the variant list (the cache, else one fetch, as above). An unknown `variant_id` → `422 invalid_variant`.
+3. Target URL: `<scheme>://<host>/products/<handle>?variant=<id>`. Other query parameters are dropped, then the URL is normalized like a pasted product URL.
+4. If the target URL is the watch's current product URL, return it unchanged (200).
+5. If the user already watches the target product through another watch → `409 already_watching` "You're already watching this variant."
+6. The target product is the existing `Product` with that URL, or a new one **seeded from the variant data** (no extra scrape), through `create_product`:
+   - title: "<product title> — <variant title>", or just the product title when the variant title is "Default Title";
+   - price and `in_stock` from the variant, `external_id` the variant's `sku` or else its id;
+   - `image_url` the variant's image, else the product's;
+   - currency: the current product's currency;
+   - a first snapshot.
+7. Move the watch (`product_id`), set `price_alert_active = false`, commit, and return 200.
+
+The old product stays (other users may watch it, and its history is kept). Unwatched products keep being scraped, as after `DELETE /watches/{id}` today (20.7).
+
+### 20.4 Scraper changes
+
+- `ShopifyScraper.parse_product_json(body, variant=id)`: when a variant is requested, the product has more than one variant, and the variant title isn't "Default Title", the result title is "<product title> — <variant title>". Existing `?variant=` products pick up the suffix on their next scrape.
+- New `parse_variants_json(body) -> ShopifyVariants` (in `app/scrapers/shopify.py`) returns the `.js` data as option groups plus variants (id, title, options, price, available, image, sku). Option names come from `options` (a list of strings, or of `{name, values}` objects). It is shared by the variants endpoint.
+- Discovery bulk add with a variant (19.5) seeds the same "<title> — <variant title>" title.
+
+### 20.5 Configuration
+
+| Variable | Default | Notes |
+|---|---|---|
+| `VARIANTS_RATE_LIMIT_PER_HOUR` | 30 | Live `.js` fetches per user per hour for the variants endpoint |
+
+### 20.6 Testing
+
+- Unit: `parse_variants_json` (string and object `options`, missing options, "Default Title", bad prices skipped, cents → Money, images) and the title suffix in `parse_product_json`.
+- Service and API with mocked fetch:
+  - eligibility, the cache shared across variants, the rate limit counting only misses, and the error mapping (cooldown, blocked → cooldown, 404 → `variants_unavailable`, generic store → `variants_unsupported`);
+  - the move: settings kept, alert re-armed, existing target product reused, new one seeded with a snapshot, `already_watching`, `invalid_variant`, no-op on the same variant, another user's watch → 404;
+  - a `variant_required` product moved to a variant.
+- Mock: `deltashop.mock` gains a two-option product ("Basecamp Tent", Size × Color, one combination missing and one sold out). Its `.js` publishes `options` and `option1`/`option2`, and its existing products publish their single option. Single-variant products use the real Shopify variant title "Default Title".
+- **Live check:**
+  1. Discover `http://deltashop.mock:8080/collections/all`.
+  2. Bulk-add a tent variant, then change it to another combination from the product page.
+  3. Confirm the watch keeps its target price and the URL carries the new `?variant=`.
+  4. Do the same from the watchlist row menu.
+
+### 20.7 Known limitations
+
+- Only Shopify stores (20.1). Generic stores with per-offer URLs are future work.
+- Pasting a multi-price Shopify product URL in the Add Product dialog still fails with `variant_required`. The fix is to paste a variant URL, or to add it from Browse a website and pick a variant. Opening the picker from that error is future work.
+- Unwatched products (left behind by a variant change or a deleted watch) are still scraped. Pruning them is future work.
+
+### 20.8 Milestone
+
+**V1 — Variant picker.** Covers 20.2–20.6 and FRONTEND_SPEC 7.9. Done when backend and frontend tests and lint pass and the 20.6 live check passes.

@@ -57,3 +57,10 @@ class Product(Base):
     watches: Mapped[list["Watch"]] = relationship(
         back_populates="product", cascade="all, delete-orphan", passive_deletes=True
     )
+
+    @property
+    def supports_variants(self) -> bool:
+        """Shopify products can switch variants through the picker (SPEC 20.2)."""
+        from app.scrapers.shopify import product_handle
+
+        return self.retailer.scraper_key == "shopify" and product_handle(self.url) is not None

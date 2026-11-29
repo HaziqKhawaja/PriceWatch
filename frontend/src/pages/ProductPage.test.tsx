@@ -292,3 +292,74 @@ describe("ProductPage", () => {
     expect(await screen.findByText("analytics down")).toBeInTheDocument();
   });
 });
+
+describe("ProductPage variants", () => {
+  const VARIANTS = {
+    product_id: 4,
+    title: "Aurora Headphones",
+    currency: "USD",
+    current_variant_id: "1",
+    options: [{ name: "Color", values: ["Black", "White"] }],
+    variants: [
+      { id: "1", title: "Black", options: ["Black"], price: "105.76", in_stock: true },
+      { id: "2", title: "White", options: ["White"], price: "109.00", in_stock: true },
+    ],
+  };
+
+  it("hides the button without supports_variants or without a watch", async () => {
+    api({ product: { ...PRODUCT, supports_variants: false } });
+    const { unmount } = renderPage();
+    await screen.findByRole("button", { name: "Edit watch" });
+    expect(screen.queryByRole("button", { name: /variant/i })).not.toBeInTheDocument();
+    unmount();
+    api({ product: { ...PRODUCT, supports_variants: true }, watches: [] });
+    renderPage();
+    await screen.findByRole("button", { name: "Watch this product" });
+    expect(screen.queryByRole("button", { name: /variant/i })).not.toBeInTheDocument();
+  });
+
+  it("labels the button Pick a variant for variant_required", async () => {
+    api({
+      product: {
+        ...PRODUCT,
+        supports_variants: true,
+        scrape_status: "parse_failed",
+        scrape_error_code: "variant_required",
+      },
+    });
+    renderPage();
+    expect(
+      await screen.findByRole("button", { name: "Pick a variant" }),
+    ).toBeInTheDocument();
+  });
+
+  it("changes variant and navigates (replace) to the new product", async () => {
+    api({ product: { ...PRODUCT, supports_variants: true } });
+    server.use(
+      http.get("*/api/v1/products/4/variants", () => HttpResponse.json(VARIANTS)),
+      http.post("*/api/v1/watches/5/variant", () =>
+        HttpResponse.json({ ...PRODUCT, id: 8, supports_variants: true }),
+      ),
+      http.get("*/api/v1/products/8", () =>
+        HttpResponse.json({ ...PRODUCT, id: 8, supports_variants: true }),
+      ),
+      http.get("*/api/v1/products/8/trends", () =>
+        HttpResponse.json({
+          product_id: 8,
+          days: 90,
+          include_outliers: false,
+          series: SERIES,
+          stats: STATS,
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Change variant" }));
+    await user.click(await screen.findByRole("radio", { name: "White" }));
+    await user.click(screen.getByRole("button", { name: "Track this variant" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent("/products/8"),
+    );
+  });
+});

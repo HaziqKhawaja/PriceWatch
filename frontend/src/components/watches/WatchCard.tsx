@@ -6,6 +6,7 @@ import { ProductImage } from "@/components/products/ProductImage";
 import { PriceDisplay } from "./PriceDisplay";
 import { StatusBadges } from "./StatusBadges";
 import { ScrapeStatusBadge } from "./ScrapeStatusBadge";
+import { PickVariantLink } from "./PickVariantLink";
 import { StockBadge } from "./StockBadge";
 import { WatchRowMenu } from "./WatchRowMenu";
 import { Sparkline } from "@/components/charts/Sparkline";
@@ -78,6 +79,7 @@ export function WatchCard({ watch: w }: { watch: WatchSummary }) {
           error={w.product.scrape_error}
           code={w.product.scrape_error_code}
         />
+        <PickVariantLink watch={w} />
         <StatusBadges watch={w} hideEmpty />
       </div>
     </li>

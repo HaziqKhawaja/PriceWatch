@@ -643,6 +643,7 @@ def test_bulk_add_seeds_without_scraping(client, auth_headers, mock_http, db_ses
     assert jacket["url"] == f"{SHOP}/products/jacket?variant=22"
     assert jacket["current_price"] == "95.00" and jacket["in_stock"] is False
     assert jacket["external_id"] == "22"
+    assert jacket["title"] == "Jacket \u2014 XL"  # SPEC 20.4
     retailer = db_session.scalar(select(Retailer).where(Retailer.domain == "shop.example"))
     assert retailer.scraper_key == "shopify" and retailer.rate_limit_seconds == 5
     products = db_session.scalars(select(Product).order_by(Product.id)).all()
