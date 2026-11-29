@@ -4,7 +4,7 @@ import logging
 import re
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Literal
@@ -71,6 +71,7 @@ class FetchResponse:
     status: int
     headers: Mapping[str, str]
     text: str
+    truncated: bool = False  # only with allow_truncated: the body was cut at SCRAPER_MAX_BYTES
 
 
 _session = requests.Session()
@@ -216,8 +217,11 @@ def _classify(
     return FetchResponse(url=url, status=status, headers=response.headers, text=text)
 
 
-def _get_hop(url: str, domain: str, spacing: float, expect: str) -> FetchResponse | str:
-    """Fetch one URL with retries. Returns the FetchResponse, or the redirect target URL."""
+def _get_hop(
+    url: str, domain: str, spacing: float, expect: str, allow_truncated: bool = False
+) -> FetchResponse | str:
+    """Fetch one URL with retries. Returns the FetchResponse, or the redirect target URL.
+    With `allow_truncated`, an oversized body is cut at SCRAPER_MAX_BYTES instead of failing."""
     settings = get_settings()
     attempt = 0
     while True:
@@ -236,7 +240,7 @@ def _get_hop(url: str, domain: str, spacing: float, expect: str) -> FetchRespons
                 return target
             content, too_big = _read_body(response, settings.SCRAPER_MAX_BYTES)
             status = response.status_code
-            if too_big and 200 <= status < 300:
+            if too_big and 200 <= status < 300 and not allow_truncated:
                 raise FetchError("fetch_failed", f"Response from {url} is too large")
             text = _decode(response, content)
             retriable = status in RETRIABLE_STATUSES and not (
@@ -245,7 +249,8 @@ def _get_hop(url: str, domain: str, spacing: float, expect: str) -> FetchRespons
             if retriable and detect_block(status, response.headers, text) is None:
                 error = f"HTTP {status} fetching {url}"
             else:
-                return _classify(response, url, domain, text, expect)
+                result = _classify(response, url, domain, text, expect)
+                return replace(result, truncated=too_big) if too_big else result
         if attempt >= settings.SCRAPER_MAX_RETRIES:
             raise FetchError("fetch_failed", error)
         delay = 2**attempt
@@ -267,6 +272,7 @@ def fetch(
     rate_limit_seconds: float,
     expect: Literal["html", "json", "xml"] = "html",
     check_robots: bool = True,
+    allow_truncated: bool = False,
 ) -> FetchResponse:
     """Fetch a page politely. Redirects are followed manually (max 5) and every hop is
     checked for SSRF, domain and robots.txt. Raises FetchError."""
@@ -284,7 +290,7 @@ def fetch(
             if not decision.allowed:
                 raise FetchError("disallowed_by_robots", f"robots.txt disallows {current}")
             spacing = max(spacing, decision.crawl_delay or 0)
-        result = _get_hop(current, domain, spacing, expect)
+        result = _get_hop(current, domain, spacing, expect, allow_truncated)
         if isinstance(result, FetchResponse):
             return result
         current = result

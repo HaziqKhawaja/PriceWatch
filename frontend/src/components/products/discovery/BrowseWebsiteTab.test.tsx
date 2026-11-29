@@ -290,8 +290,8 @@ describe("Browse a website: grid", () => {
     expect(screen.queryByText(/Showing/)).not.toBeInTheDocument();
     expect(screen.getByText("$30.00 USD")).toBeInTheDocument();
     expect(screen.getByText("$20.00–$35.00 CAD")).toBeInTheDocument();
-    expect(screen.getByText("Price unavailable")).toBeInTheDocument();
-    expect(screen.getByText("Checked when added")).toBeInTheDocument();
+    expect(screen.queryByText("Price unavailable")).not.toBeInTheDocument();
+    expect(screen.getByText("Price after adding")).toBeInTheDocument();
     expect(screen.getByText("Watching")).toBeInTheDocument();
     expect(screen.getByRole("dialog").className).toContain("h-[85vh]");
   });
@@ -461,6 +461,24 @@ describe("Browse a website: submit", () => {
     ]);
     expect(toast.success).toHaveBeenCalledWith("Now watching 2 products");
     expect(screen.getByTestId("where")).toHaveTextContent("/");
+  });
+
+  it("adds a prices-will-appear description when unpriced items were added", async () => {
+    mockAdd(200, {
+      added: [product(5, ITEMS[4]!.url), product(1, ITEMS[0]!.url)],
+      already_watching: [],
+      failed: [],
+      product_ids: { i4: 5, i0: 1 },
+    });
+    await toGrid();
+    await userEvent.click(card("Charlie"));
+    await userEvent.click(card("Mystery"));
+    await userEvent.click(screen.getByRole("button", { name: "Add 2 to watchlist" }));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Now watching 2 products", {
+        description: "Prices for 1 product will appear in a few minutes.",
+      }),
+    );
   });
 
   it("singular toast for one product", async () => {

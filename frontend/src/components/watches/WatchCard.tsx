@@ -45,12 +45,17 @@ export function WatchCard({ watch: w }: { watch: WatchSummary }) {
         <WatchRowMenu watch={w} />
       </div>
       <div className="flex items-baseline justify-between gap-2">
-        <PriceDisplay
-          price={w.product.current_price}
-          currency={w.product.currency}
-          target={w.target_price}
-          className="text-lg font-semibold"
-        />
+        <div className="flex flex-col">
+          <PriceDisplay
+            price={w.product.current_price}
+            currency={w.product.currency}
+            target={w.target_price}
+            className="text-lg font-semibold"
+          />
+          {w.product.current_price === null && !w.last_scraped_at && (
+            <span className="text-xs text-muted-foreground">Checking price…</span>
+          )}
+        </div>
         <span className="tabular text-xs text-muted-foreground">
           Target {formatMoney(w.target_price, w.product.currency)}
         </span>

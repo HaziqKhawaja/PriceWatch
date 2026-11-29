@@ -130,6 +130,7 @@ def test_rescrape_currency_rules(
 ):
     p = make_product(db_session, "shopalpha.mock", SA)
     p.currency = stored
+    p.last_scraped_at = datetime.now(UTC)
     db_session.commit()
     monkeypatch.setattr(
         scrape_runs,
@@ -151,6 +152,28 @@ def test_rescrape_currency_rules(
     else:
         assert (p.scrape_status, p.scrape_error_code) == ("parse_failed", "currency_changed")
         assert snapshots == [] and p.current_price == Decimal("1.00")
+
+
+def test_first_scrape_of_an_unpriced_product_adopts_the_scraped_currency(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    p = make_product(db_session, "shopalpha.mock", SA)
+    p.currency, p.current_price, p.in_stock, p.last_scraped_at = "USD", None, None, None
+    db_session.commit()
+    monkeypatch.setattr(
+        scrape_runs,
+        "scrape",
+        lambda *a, **k: ScrapeResult(Decimal("9.00"), True, "Real Title", None, "CAD"),
+    )
+    run = new_run(db_session)
+
+    execute_scrape_run(run.id, factory)
+
+    db_session.refresh(p)
+    assert (p.scrape_status, p.currency) == ("ok", "CAD")
+    assert p.current_price == Decimal("9.00") and p.title == "Real Title"
+    assert p.last_scraped_at is not None
+    assert len(db_session.scalars(select(PriceSnapshot)).all()) == 1
 
 
 @responses.activate

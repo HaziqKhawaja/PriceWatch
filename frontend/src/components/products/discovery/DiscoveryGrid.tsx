@@ -114,9 +114,23 @@ export function DiscoveryGrid({ discovery, onBack, onClose, onBrowseAgain }: Pro
     }
     const failedByKey = Object.fromEntries(result.failed.map((f) => [f.key, f.message]));
     const succeeded = requestItems.filter((i) => !(i.key in failedByKey));
+    const unpriced = succeeded.filter(
+      (i) => items.find((it) => it.key === i.key)?.price === null,
+    ).length;
+    const pricesNote =
+      unpriced > 0
+        ? [
+            {
+              description: `Prices for ${unpriced} ${unpriced === 1 ? "product" : "products"} will appear in a few minutes.`,
+            },
+          ]
+        : [];
     if (result.failed.length === 0) {
       const n = succeeded.length;
-      toast.success(`Now watching ${n} ${n === 1 ? "product" : "products"}`);
+      toast.success(
+        `Now watching ${n} ${n === 1 ? "product" : "products"}`,
+        ...pricesNote,
+      );
       onClose();
       return;
     }
@@ -129,7 +143,10 @@ export function DiscoveryGrid({ discovery, onBack, onClose, onBrowseAgain }: Pro
     });
     setFailures(failedByKey);
     setSelected(new Set(result.failed.map((f) => f.key)));
-    toast.success(`Added ${succeeded.length}, ${result.failed.length} couldn't be added`);
+    toast.success(
+      `Added ${succeeded.length}, ${result.failed.length} couldn't be added`,
+      ...pricesNote,
+    );
   };
 
   const watchingProductId = (item: DiscoveredItem) =>

@@ -160,6 +160,30 @@ describe("WatchlistPage scrape state", () => {
   });
 });
 
+describe("WatchlistPage unpriced", () => {
+  it("shows Checking price… for never-scraped unpriced watches (row and card)", async () => {
+    const fresh = watch(5, "Fresh Item", {
+      last_scraped_at: null,
+      trend: { days: 30, points: [], pct_change: null, is_all_time_low: null },
+      product: {
+        id: 105,
+        title: "Fresh Item",
+        url: "u",
+        currency: "USD",
+        current_price: null,
+        in_stock: null,
+        image_url: null,
+        ...OK_SCRAPE,
+      },
+    });
+    serve([fresh]);
+    renderPage();
+    const t = within(await screen.findByRole("table"));
+    expect(t.getByText("Checking price…")).toBeInTheDocument();
+    expect(screen.getAllByText("Checking price…").length).toBeGreaterThan(1);
+  });
+});
+
 describe("WatchlistPage", () => {
   it("renders rows, badges, sparkline label and mobile cards", async () => {
     serve([kettle, lamp, chair]);

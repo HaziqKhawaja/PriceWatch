@@ -13,8 +13,10 @@ from app.scrapers.base import (
     ScrapeResult,
     normalize_image_url,
 )
+from app.scrapers.generic import GenericScraper
+from app.scrapers.listings import Candidate, ListingVariant
 from app.scrapers.structured_data import json_ld_products
-from app.services.fetcher import FetchResponse, fetch
+from app.services.fetcher import FetchError, FetchResponse, fetch
 
 
 def looks_like_shopify(response: FetchResponse) -> bool:
@@ -67,9 +69,17 @@ class ShopifyScraper(BaseScraper):
             raise ParseError("Not a Shopify product URL", code="no_product_data")
         parts = urlsplit(url)
         api_url = f"{parts.scheme}://{parts.netloc}/products/{handle}.js"
-        response = fetch(
-            api_url, domain=domain, rate_limit_seconds=rate_limit_seconds, expect="json"
-        )
+        try:
+            response = fetch(
+                api_url, domain=domain, rate_limit_seconds=rate_limit_seconds, expect="json"
+            )
+        except FetchError as exc:
+            if exc.code != "not_found":
+                raise
+            # Headless storefronts have no .js endpoint: read the page's own structured data.
+            return GenericScraper().scrape(
+                url, domain=domain, rate_limit_seconds=rate_limit_seconds
+            )
         wanted = parse_qs(parts.query).get("variant", [None])[0]
         result = self.parse_product_json(response.text, variant=wanted)
         return replace(result, image_url=normalize_image_url(result.image_url, api_url))
@@ -115,6 +125,47 @@ class ShopifyScraper(BaseScraper):
             currency=None,  # the .js endpoint publishes no currency
             image_url=_image(picked, data),
         )
+
+
+def parse_listing_json(body: str, origin: str) -> Candidate:
+    """A discovery candidate from a `/products/<handle>.js` body (prices in cents). Unlike
+    `ShopifyScraper.parse_product_json`, differing variant prices are kept as `variants`.
+    Raises ParseError."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        raise ParseError("Unreadable Shopify product JSON") from None
+    raw = data.get("variants") if isinstance(data, dict) else None
+    if not isinstance(raw, list) or not raw or not all(isinstance(v, dict) for v in raw):
+        raise ParseError("Shopify product has no variants", code="no_price")
+    title = data.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise ParseError("Missing title")
+    variants = [
+        ListingVariant(
+            id=str(v["id"]),
+            title=str(v.get("title") or v["id"]).strip(),
+            price=_cents(v.get("price")),
+            in_stock=_available(v),
+        )
+        for v in raw
+        if v.get("id") is not None
+    ]
+    if not variants:
+        raise ParseError("Shopify product has no variants", code="no_price")
+    prices = [v.price for v in variants]
+    low, high = min(prices), max(prices)
+    flags = [v.in_stock for v in variants]
+    in_stock = any(f is True for f in flags) if any(f is not None for f in flags) else None
+    return Candidate(
+        url=f"{origin}/products/{data.get('handle') or ''}",
+        title=title.strip(),
+        image_url=normalize_image_url(_image(raw[0], data), origin),
+        price=low,
+        price_max=high if high != low else None,
+        in_stock=in_stock,
+        variants=tuple(variants) if high != low else None,
+    )
 
 
 def _image_value(value: Any) -> str | None:

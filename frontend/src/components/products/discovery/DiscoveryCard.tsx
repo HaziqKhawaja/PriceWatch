@@ -28,9 +28,8 @@ const stop = (e: MouseEvent | KeyboardEvent) => e.stopPropagation();
 
 function PriceLine({ item, variantId }: { item: DiscoveredItem; variantId?: string }) {
   const price = displayPrice(item, variantId);
-  if (price === null) {
-    return <p className="text-sm text-muted-foreground">Price unavailable</p>;
-  }
+  // Unpriced items show the "Price after adding" badge instead.
+  if (price === null) return null;
   const showRange = variantId === undefined && item.price_max !== null;
   return (
     <p className="text-sm font-semibold tabular-nums">
@@ -181,11 +180,11 @@ export function DiscoveryCard({
             <Tooltip>
               <TooltipTrigger asChild>
                 <span>
-                  <Badge variant="outline">Checked when added</Badge>
+                  <Badge variant="outline">Price after adding</Badge>
                 </span>
               </TooltipTrigger>
               <TooltipContent>
-                We&apos;ll fetch the price from the product page.
+                We&apos;ll check the price right after you add it.
               </TooltipContent>
             </Tooltip>
           )}

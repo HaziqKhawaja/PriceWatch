@@ -462,7 +462,8 @@ The dialog gets two tabs at the top: **Product URL** (everything above, unchange
 - Price as a headline price (8.6). `price_max` shows a range ("$20.00–$35.00 CAD"). A null price shows "Price unavailable" in muted text.
 - **Variants:** a compact select ("Choose option") under the price, listing `title — price` with "(sold out)" where `in_stock === false`. Until a variant is picked, the card's checkbox is disabled with the tooltip "Choose an option first". Picking one auto-selects the card and replaces the range with that variant's price.
 - **Watching:** a `watching` card is dimmed and not selectable, shows a "Watching" badge, and its title links to `/products/:product_id` (in the same tab, closing the dialog).
-- **Null price:** the card stays selectable. Its badge reads "Checked when added" with the tooltip "We'll fetch the price from the product page."
+- **Null price:** the card stays selectable. Its badge reads "Price after adding" with the tooltip "We'll check the price right after you add it." After a bulk add that included unpriced items, the success toast adds "Prices for N products will appear in a few minutes." Failed items show the server's message (e.g. `store_unreadable`: "PriceWatch can't read prices from this store's product pages.").
+- **Watchlist and product page:** a product with no price and no scrape yet shows "—" with a muted "Checking price…" (under the price in the watchlist, and in place of "Last checked" in the product header).
 
 **Submit** calls `POST /discover/{id}/add` with the selected `{key, variant_id}` pairs. The footer button reads "Adding…" and the grid is inert while the request runs.
 

@@ -115,6 +115,9 @@ export function WatchTable({ items, sort, onSort }: Props) {
                   currency={w.product.currency}
                   target={w.target_price}
                 />
+                {w.product.current_price === null && !w.last_scraped_at && (
+                  <div className="text-xs text-muted-foreground">Checking price…</div>
+                )}
               </TableCell>
               <TableCell className="tabular text-right text-muted-foreground">
                 {formatMoney(w.target_price, w.product.currency)}

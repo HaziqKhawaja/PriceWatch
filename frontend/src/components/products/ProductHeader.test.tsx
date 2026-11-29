@@ -91,7 +91,7 @@ describe("ProductHeader", () => {
       in_stock: null,
     });
     expect(screen.getByTestId("current-price")).toHaveTextContent("—");
-    expect(screen.getByText("Not checked yet")).toBeInTheDocument();
+    expect(screen.getByText("Checking price…")).toBeInTheDocument();
     expect(screen.getByText("Unknown")).toBeInTheDocument();
   });
 

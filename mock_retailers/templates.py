@@ -206,12 +206,26 @@ def render_gammagoods_home() -> str:
     return _page("gammagoods", "Home", "", body)
 
 
+SITEMAP_IMAGE_NS = "http://www.google.com/schemas/sitemap-image/1.1"
+
+
 def render_gammagoods_sitemap(origin: str) -> str:
-    urls = [f"{origin}/about"] + [f"{origin}/items/{i}" for i in ITEM_IDS]
-    entries = "".join(f"<url><loc>{escape(u)}</loc></url>" for u in urls)
+    """Every other item carries an image title and image, so live discovery shows both
+    sitemap titles and titles derived from the URL slug."""
+    entries = f"<url><loc>{escape(origin)}/about</loc></url>"
+    for n, item_id in enumerate(ITEM_IDS):
+        image = ""
+        if n % 2 == 0:
+            title = escape(CATALOG["gammagoods"][item_id].title)
+            image = (
+                f"<image:image><image:loc>{escape(origin)}/images/{item_id}.png</image:loc>"
+                f"<image:title>{title}</image:title></image:image>"
+            )
+        entries += f"<url><loc>{escape(origin)}/items/{item_id}</loc>{image}</url>"
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
-        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{entries}</urlset>'
+        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+        f'xmlns:image="{SITEMAP_IMAGE_NS}">{entries}</urlset>'
     )
 
 

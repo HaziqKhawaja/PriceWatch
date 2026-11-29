@@ -265,6 +265,22 @@ def test_body_over_max_bytes_aborts(scraper_env):
 
 
 @responses.activate
+def test_body_over_max_bytes_is_cut_when_truncation_allowed(scraper_env):
+    scraper_env(SCRAPER_MAX_BYTES="1000")
+    page(body="x" * 1001)
+    response = do_fetch(allow_truncated=True)
+    assert response.truncated is True
+    assert len(response.text) == 1000
+
+
+@responses.activate
+def test_small_body_is_not_marked_truncated(scraper_env):
+    scraper_env(SCRAPER_MAX_BYTES="1000")
+    page(body="x" * 10)
+    assert do_fetch(allow_truncated=True).truncated is False
+
+
+@responses.activate
 def test_body_at_max_bytes_is_ok(scraper_env):
     scraper_env(SCRAPER_MAX_BYTES="1000")
     page(body="x" * 1000)

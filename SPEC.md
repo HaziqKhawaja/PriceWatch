@@ -1412,7 +1412,8 @@ A verify token is valid only while `email` still matches the user's current addr
 - **Layered discovery** (19.4). Try Shopify's `products.json` first, then structured data on the page (JSON-LD `ItemList`/`Product` and microdata), then `sitemap.xml`. The first layer that returns any products wins. If none do, the user sees an empty state.
 - **Synchronous and capped.** One request runs with a **20-second budget** and returns at most **60 products**. There are no jobs and no polling.
 - **Fail fast** on sites we can't use. Unsupported retailers (Amazon, Best Buy without a key), retailers in a block cooldown, and input URLs disallowed by robots.txt return the existing 16.7 errors before any discovery fetches.
-- **Seeded bulk add.** Selected products are created from the data discovery already fetched: title, price, stock and image become the first snapshot. Selection never triggers per-product scrapes, and the normal scheduler takes over afterwards.
+- **Seeded bulk add.** Selected products are created from the data discovery already fetched: title, price, stock and image become the first snapshot. The normal scheduler takes over afterwards.
+- **Price after adding (G4).** Store homepages rarely carry product data, and new stores allow one fetch per 5 s, so most homepage items come from the sitemap with a title and image but no price. They show "Price after adding". Bulk add creates them without a price, and the scheduler prices them on its next tick at the same politeness. Bulk add checks one product per unverified store first (19.5).
 - **The server keeps discovery results.** Bulk add refers to a cached discovery by id. The client never sends titles or prices, so it can't seed made-up data.
 - **Company-name suggestions** (19.11): typing a company name instead of a URL suggests that company's own store site. Marketplaces and unusable retailers are filtered out.
 - **Product images** are stored on every product (scraped or discovered) and served through a **signed image proxy** (19.6). The CSP stays `img-src 'self' data:`, and retailer hotlink protection doesn't break images.
@@ -1494,13 +1495,25 @@ All fetches go through the existing `fetch()`, so they get the polite User-Agent
 
 1. **Preflight.** Validate and normalize the URL. Look up the retailer: if it exists, run `_check_retailer_usable`. If not, use `NEW_RETAILER_RATE_LIMIT_SECONDS`. Bound scrapers that need API keys (Amazon, Best Buy) are rejected. Check robots.txt for the input URL. Discovery **does not create a `Retailer` row**; bulk add does (19.5).
 2. **Fetch the input page** (HTML). This is the only fetch whose failure produces a 502.
-3. **Shopify layer.** Runs if `looks_like_shopify(page)`. Fetch `<origin>/collections/<handle>/products.json?limit=60` when the path is under `/collections/<handle>`, otherwise `<origin>/products.json?limit=60`, subject to robots.txt. Map each product as follows: url `<origin>/products/<handle>`, the first image, and variants (price and `available`). The store currency comes from `page_currency(page)`.
+3. **Shopify layer.** Runs if `looks_like_shopify(page)`. It goes **first only on a `/collections/<handle>` page**. On any other page it runs **last**, as a fallback after structured data and the sitemap: big Shopify stores refuse `/products.json` (live: 404 Anker, 403 Gymshark, 429 Casper/Brooklinen), and a failed attempt would spend the rate-limit slot the sitemap needs. Fetch `<origin>/collections/<handle>/products.json?limit=60` when the path is under `/collections/<handle>`, otherwise `<origin>/products.json?limit=60`, subject to robots.txt. Map each product as follows: url `<origin>/products/<handle>`, the first image, and variants (price and `available`). The store currency comes from `page_currency(page)`.
 4. **Structured-data layer.** Parse every JSON-LD block and microdata scope on the page:
    - `Product` nodes with a URL become items.
    - `ItemList.itemListElement` entries (a `ListItem` with an `item` Product or a bare `url`) become items or URL-only candidates.
    Products without a URL are skipped. A page that is itself a single product page (exactly one `Product`, and its URL is the input) gives a one-item result.
-5. **Sitemap layer.** Read the `Sitemap:` lines from the cached robots.txt, else `<origin>/sitemap.xml`. In a sitemap index, prefer child sitemaps whose URL contains `product`, and read at most 3 children. Keep same-host URLs that match common product patterns (`/products/`, `/product/`, `/p/`, `/dp/`, `/ip/`, and `/items/` for the mocks), with a cap of 500 candidates. `defusedxml` parses the XML (`fetch(expect="xml")`). Gzipped (`.gz`) sitemaps are skipped. Each sitemap is capped at 5 MB.
-6. **Enrichment.** URL-only candidates (from layer 4 `ItemList` or layer 5) are fetched in sitemap/list order and parsed with the existing scraper chain (`detect` for new domains, the retailer's scraper for known ones) until the deadline or 60 items. Any candidate that fails to scrape is skipped, so enriched items always have a price. `price: null` items come only from listing data that has a title and URL but no usable offer price. No new fetch starts once less than (the domain's spacing + 1 s) of the budget is left.
+5. **Sitemap layer** (at most **2** sitemap fetches per run):
+   - **Root:** from the robots.txt `Sitemap:` lines (de-duplicated, `.gz` skipped), use only the most product-like one, else the first one, else `<origin>/sitemap.xml`. Product-like means the URL contains `product` (strongest), or `prod-`/`prod_`/`/prod`, or the whole words `pdp`, `item(s)` or `sku`.
+   - **Index child:** pick **one**, by product-likeness and then **locale**. The page path gives the locale (`/us/en/`, `/en-us/`, `/en/` → US English). Children for that locale (`en-US`, `en_US`, …) rank first, and children for a different locale rank last. This fixed IKEA picking an Estonian sitemap.
+   - **Entries** carry the `image:title` and first `image:loc` when present, which Shopify product sitemaps include.
+   - Keep same-host URLs that match product patterns (`/products/`, `/product/`, `/p/`, `/dp/`, `/ip/`, and `/items/` for the mocks), up to 500 candidates. `defusedxml` parses the XML (`fetch(expect="xml")`).
+   - A sitemap over the fetch size cap is **cut at the cap**, trimmed after its last complete entry, and parsed (`fetch(allow_truncated=True)`). IKEA's 5 MB+ product sitemap still yields 682 entries this way. Gzipped (`.gz`) sitemaps are skipped.
+   - Every candidate gets a title: the sitemap's image title, else one derived from the URL slug (`billy-bookcase-white-00263850` → "Billy Bookcase White"). Candidates with no usable title are dropped.
+   - A failed feed, robots or sitemap fetch (404/403/429/blocked) only means that layer finds nothing. It **never ends the run or sets a cooldown**. Only the input page and product fetches can do that.
+6. **Enrichment is opportunistic.** The candidate list (up to 60) is built first. The *remaining* budget then enriches candidates in order for price, stock, title and image:
+   - **Which scraper:** a Shopify product goes through `ShopifyScraper` (one `.js` fetch). If it has several prices, the item gets `variants`. Other products go through `detect` or the retailer's scraper.
+   - **What's kept:** a candidate that isn't enriched, or fails enrichment, stays in the result **unpriced**. Only `unsupported_currency` drops it.
+   - **Order:** priced items come first, then unpriced, each in sitemap order.
+   - **Budget:** no new fetch starts once less than (the domain's spacing + 1 s) is left.
+   - **Fetch the page as given:** the input page is fetched exactly as the user gave it (tracking parameters and fragment removed). The normalized form, which drops a trailing slash, is only the cache key. Fetching the normalized form cost IKEA a redirect hop and a whole 5 s slot.
 7. **Finish.** De-duplicate by normalized URL. Drop unsupported currencies. Cap at 60. Sign image URLs. Compute `watching`. Store the result in the cache.
 
 The first of layers 3–5 that returns at least one item decides `strategy`. Later layers don't run.
@@ -1513,7 +1526,13 @@ The first of layers 3–5 that returns at least one item decides `strategy`. Lat
   - **Variant URL:** `<url>?variant=<id>`, which the Shopify scraper already honours. The variant's price and stock are used for the seed.
   - **Existing product** with this URL: create the watch if missing. Otherwise the result is `already_watching`.
   - **New product:** create the `Retailer` if needed (as `_scrape_new` does). Its `scraper_key` is `shopify` for the Shopify strategy, or for a structured-data item on a Shopify-looking page with a `/products/<handle>` URL. Otherwise it's the key the scraper chain used, or `generic`. A variant's id becomes `external_id`. Then create the `Product` with the discovered title, price, stock, currency and `image_url`, `last_scraped_at = discovered_at`, `next_scrape_at` from `next_scrape_time`, and one `PriceSnapshot` (`scraped_at = discovered_at`). Finally create the `Watch` with default settings.
-  - Items with `price: null` aren't seeded. They fall back to the single-add path (`add_product_for_user`, a live scrape), at most 5 per request. Any beyond that fail with `price_unknown`, "Add this one from its product URL".
+  - **Items with `price: null`** are created **without a price**: no snapshot, `last_scraped_at` NULL, `next_scrape_at` now (due on the next scheduler tick), and currency from `resolve_currency(None, url)`. The first successful scrape of a never-scraped product adopts the scraped currency instead of raising `currency_changed`. Every reader (summary, product, trends, history, CSV, alerts) tolerates a product with no snapshots.
+  - **One check per unverified store.** An unverified store is one with no successfully scraped product yet. Before creating its unpriced items, bulk add live-scrapes the **first** one with the normal scraper chain:
+    - **Success:** that item is seeded with its real price, and the rest are created unpriced.
+    - **Structural failure** (no product data, no price, a 404, robots.txt, an offsite redirect, or an unsupported store): every unpriced item of that store fails with `store_unreadable`, "PriceWatch can't read prices from this store's product pages." This happened live with Gymshark, a JavaScript storefront with no structured data.
+    - **Temporary failure:** all of them are created unpriced, and the scheduler retries.
+    - **`variant_required`:** that one item fails.
+  - **Shopify fallback:** when a store's `/products/<handle>.js` returns 404 (custom storefronts), `ShopifyScraper` falls back to the page's own structured data.
 - Response `200`:
 
 ```json
@@ -1587,7 +1606,8 @@ See FRONTEND_SPEC 7.3 (Add Product dialog, "Browse a website" tab) and 7.2/7.4 (
 
 ### 19.10 Known limitations and risks
 
-- **Sitemap discovery is thin on new domains.** Enrichment respects the per-domain rate limit (5 s for a new retailer), so a 20-second budget enriches about 3–4 products. The UI says "Showing N of M found". Shopify and structured-data pages aren't affected.
+- **Homepages give mostly unpriced items.** New stores allow one fetch per 5 s, and robots.txt, a redirect hop, the homepage and two sitemap files use most of the 20 s, so 0–2 items get a price during discovery. The rest are priced after adding. Measured on 2026-11-29, real homepages give 60 items each from Gymshark, Casper, IKEA and Anker, and 11 from Brooklinen. Titles derived from SKU-style slugs (Anker: "A8623") are poor until the first scrape replaces them.
+- **Some stores can't be tracked at all,** such as JavaScript storefronts with no structured data on product pages (Gymshark). Discovery still lists their products, but the add-time check rejects them with `store_unreadable`.
 - Pages that render their product grid with client-side JavaScript and publish no structured data or sitemap return nothing. Headless rendering is out of scope.
 - The seed uses discovery-time data. A listing page's price can lag the product page by up to one scrape interval.
 - The cache and limiters live in memory: a restart clears them, and they assume one worker.
@@ -1675,6 +1695,8 @@ At most 8 suggestions are returned.
 **G1 — Product images.** Covers 19.2, 19.6, the `image_url` fields on product and watch-summary schemas, mock retailer images, and FRONTEND_SPEC 7.2/7.4 image changes. Done when tests and lint pass and existing mock products show images in the watchlist and on the product page in the compose stack.
 
 **G2 — Website discovery.** Covers 19.3–19.5 and 19.7, the mock retailer listing, Shopify and sitemap fixtures, FRONTEND_SPEC 7.3 "Browse a website", and README (feature list, configuration table, limitations). Done when tests and lint pass for backend and frontend and the 19.9 live check passes.
+
+**G4 — Homepage discovery.** Covers the live-tested fixes above: the layer order, sitemap root and child selection, truncated sitemaps, sitemap titles and images, slug titles, opportunistic enrichment, fetching the page as given, auxiliary failures never blocking, unpriced bulk add with the per-store check, the Shopify `.js` fallback, and the frontend "Price after adding" / "Checking price…" states. Done when tests and lint pass and real homepages (Gymshark, Casper, IKEA, Anker, Brooklinen) return items locally.
 
 **G3 — Site suggestions.** Covers 19.11 and FRONTEND_SPEC 7.3.1 "Company name suggestions", plus `.env.example` and README updates. It depends on G1 (image proxy for logos) and G2 (the Browse tab). Done when tests and lint pass and the 19.11 live check passes.
 

@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import unquote, urlsplit, urlunsplit
@@ -200,6 +201,38 @@ def _scrape_new(db: Session, url: str, domain: str) -> _Scraped:
     return _Scraped(detection.result, retailer)
 
 
+def _insert_product(
+    db: Session,
+    *,
+    normalized: str,
+    domain: str,
+    retailer: Retailer,
+    build: Callable[[Retailer], Product],
+) -> tuple[Product, bool]:
+    """Insert `build(retailer)`. If a concurrent request inserted the same URL, or created this
+    new domain's retailer first, the winner's rows are reused. Returns (product, created)."""
+    try:
+        with db.begin_nested():
+            product = build(retailer)
+            db.add(product)
+    except IntegrityError:
+        product = db.scalar(select(Product).where(Product.url == normalized))
+        if product is not None:
+            return product, False
+        winner = find_retailer(db, domain) if retailer.id is None else None
+        if winner is None:
+            raise
+        with db.begin_nested():
+            product = build(winner)
+            db.add(product)
+    return product, True
+
+
+def _retailer_ref(retailer: Retailer) -> dict:
+    # A not-yet-persisted retailer (new domain) is saved with the product.
+    return {"retailer": retailer} if retailer.id is None else {"retailer_id": retailer.id}
+
+
 def create_product(
     db: Session,
     *,
@@ -209,14 +242,12 @@ def create_product(
     result: ScrapeResult,
     scraped_at: datetime,
 ) -> tuple[Product, bool]:
-    """Insert a product with its first snapshot (taken at `scraped_at`). If a concurrent
-    request inserted the same URL, or created this new domain's retailer first, the winner's
-    rows are reused. Returns (product, created)."""
+    """Insert a product with its first snapshot (taken at `scraped_at`). Returns
+    (product, created)."""
 
     def new_product(retailer: Retailer) -> Product:
         product = Product(
-            # A not-yet-persisted retailer (new domain) is saved with the product.
-            **({"retailer": retailer} if retailer.id is None else {"retailer_id": retailer.id}),
+            **_retailer_ref(retailer),
             url=normalized,
             title=result.title,
             currency=resolve_currency(result.currency, normalized),
@@ -235,21 +266,38 @@ def create_product(
         )
         return product
 
-    try:
-        with db.begin_nested():
-            product = new_product(retailer)
-            db.add(product)
-    except IntegrityError:
-        product = db.scalar(select(Product).where(Product.url == normalized))
-        if product is not None:
-            return product, False
-        winner = find_retailer(db, domain) if retailer.id is None else None
-        if winner is None:
-            raise
-        with db.begin_nested():
-            product = new_product(winner)
-            db.add(product)
-    return product, True
+    return _insert_product(
+        db, normalized=normalized, domain=domain, retailer=retailer, build=new_product
+    )
+
+
+def create_unpriced_product(
+    db: Session,
+    *,
+    normalized: str,
+    domain: str,
+    retailer: Retailer,
+    title: str,
+    currency: str | None,
+    image_url: str | None,
+) -> tuple[Product, bool]:
+    """Insert a never-scraped product (no price, no snapshot) that is due on the next
+    scheduler tick (SPEC 19.5). Returns (product, created)."""
+
+    def new_product(retailer: Retailer) -> Product:
+        return Product(
+            **_retailer_ref(retailer),
+            url=normalized,
+            title=title,
+            currency=resolve_currency(currency, normalized),
+            image_url=image_url,
+            scrape_status="ok",
+            next_scrape_at=datetime.now(UTC),
+        )
+
+    return _insert_product(
+        db, normalized=normalized, domain=domain, retailer=retailer, build=new_product
+    )
 
 
 def add_product_for_user(db: Session, user: User, url: str) -> tuple[Product, Watch, bool]:

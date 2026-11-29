@@ -34,13 +34,21 @@ from app.scrapers.listings import (
     Candidate,
     ListingParseError,
     ListingVariant,
-    filter_product_urls,
+    filter_product_entries,
     parse_shopify_products,
     parse_sitemap,
     parse_structured_candidates,
+    pick_sitemap_child,
+    pick_sitemap_root,
+    title_from_url,
 )
 from app.scrapers.registry import detect, get_scraper_by_key, get_scraper_for_url
-from app.scrapers.shopify import looks_like_shopify, page_currency, product_handle
+from app.scrapers.shopify import (
+    looks_like_shopify,
+    page_currency,
+    parse_listing_json,
+    product_handle,
+)
 from app.services.auth_limits import SlidingWindowLimiter
 from app.services.fetcher import FetchError, FetchResponse, fetch
 from app.services.products import (
@@ -48,8 +56,8 @@ from app.services.products import (
     AddProductError,
     _check_retailer_usable,
     _check_url,
-    add_product_for_user,
     create_product,
+    create_unpriced_product,
     domain_of,
     find_retailer,
     map_scrape_error,
@@ -62,9 +70,8 @@ from app.services.scraping import scrape
 
 logger = logging.getLogger(__name__)
 
-MAX_LIVE_ADDS = 5  # items without a listing price that bulk add may scrape live
 MAX_SITEMAP_CANDIDATES = 500
-MAX_SITEMAP_CHILDREN = 3
+_COLLECTION_PATH = re.compile(r"^/collections/([^/]+)")
 CACHE_MAX_ENTRIES = 500
 EXPIRED_MESSAGE = "These results have expired. Browse the page again."
 
@@ -225,13 +232,17 @@ class _Run:
         db: Session,
         *,
         source_url: str,
+        fetch_url: str | None = None,
         domain: str,
         retailer: Retailer | None,
         deadline: Deadline,
     ) -> None:
         self.db = db
         self.source_url = source_url
-        self.page_url = source_url
+        # The page as the user gave it: normalizing drops a trailing slash, and the redirect
+        # back to it would cost a whole rate-limit slot.
+        self.fetch_url = fetch_url or source_url
+        self.page_url = self.fetch_url
         self.retailer = retailer
         self.fetch_domain = retailer.domain if retailer else domain
         self.spacing = retailer.rate_limit_seconds if retailer else NEW_RETAILER_RATE_LIMIT_SECONDS
@@ -239,6 +250,7 @@ class _Run:
         self.settings = get_settings()
         self.aborted = False  # out of time, or the store blocked us
         self.shopify_page = False
+        self.page_cur: str | None = None  # a Shopify page's published currency
         self.currency_dropped = 0
 
     # -- fetching --
@@ -249,31 +261,38 @@ class _Run:
             raise _OutOfTime
 
     def _note(self, exc: FetchError) -> None:
-        """A blocked response sets the retailer's cooldown (as add-by-URL does) and ends the run."""
+        """A blocked response to the input page or a product fetch sets the retailer's cooldown
+        (as add-by-URL does) and ends the run. Auxiliary fetches never call this."""
         if exc.code == "blocked":
             if self.retailer is not None:
                 mark_blocked(self.db, self.retailer, exc)
             self.aborted = True
 
-    def _get(self, url: str, expect: Literal["html", "json", "xml"] = "html") -> FetchResponse:
+    def _get(
+        self,
+        url: str,
+        expect: Literal["html", "json", "xml"] = "html",
+        *,
+        allow_truncated: bool = False,
+    ) -> FetchResponse:
+        """Fetch within the budget. A failure is raised without `_note`: a failed feed or
+        sitemap fetch just means that layer finds nothing (only the input page and product
+        fetches may block the run)."""
         self._tick()
-        try:
-            return fetch(
-                url,
-                domain=self.fetch_domain,
-                rate_limit_seconds=self.spacing,
-                expect=expect,
-            )
-        except FetchError as exc:
-            self._note(exc)
-            raise
+        return fetch(
+            url,
+            domain=self.fetch_domain,
+            rate_limit_seconds=self.spacing,
+            expect=expect,
+            allow_truncated=allow_truncated,
+        )
 
     # -- layers --
 
     def _shopify(self, page: FetchResponse) -> list[Candidate]:
         origin = _origin(self.page_url)
         limit = self.settings.DISCOVERY_MAX_ITEMS
-        match = re.match(r"^/collections/([^/]+)", urlsplit(self.page_url).path)
+        match = _COLLECTION_PATH.match(urlsplit(self.page_url).path)
         base = f"{origin}/collections/{match.group(1)}" if match else origin
         try:
             response = self._get(f"{base}/products.json?limit={limit}", "json")
@@ -289,7 +308,9 @@ class _Run:
 
     def _read_sitemap(self, url: str) -> tuple[str, list[str]]:
         try:
-            return parse_sitemap(self._get(url, "xml").text)
+            # Big stores' product sitemaps exceed the size cap; the first part is plenty.
+            response = self._get(url, "xml", allow_truncated=True)
+            return parse_sitemap(response.text, truncated=response.truncated)
         except (FetchError, ListingParseError):
             return "urlset", []
 
@@ -298,19 +319,14 @@ class _Run:
         declared = robots_cache.sitemaps(
             self.page_url, domain=self.fetch_domain, rate_limit_seconds=self.spacing
         )
-        roots = [u for u in declared if not u.lower().endswith(".gz")][:MAX_SITEMAP_CHILDREN]
-        urls: list[str] = []
-        for root in roots or [f"{origin}/sitemap.xml"]:
-            kind, found = self._read_sitemap(root)
-            if kind == "index":
-                children = [u for u in found if not u.lower().endswith(".gz")]
-                preferred = [u for u in children if "product" in u.lower()]
-                for child in (preferred or children)[:MAX_SITEMAP_CHILDREN]:
-                    urls.extend(self._read_sitemap(child)[1])
-            else:
-                urls.extend(found)
-        found = filter_product_urls(urls, self.page_url, MAX_SITEMAP_CANDIDATES)
-        return [Candidate(url=u) for u in found]
+        roots = list(dict.fromkeys(u for u in declared if not u.lower().endswith(".gz")))
+        kind, entries = self._read_sitemap(pick_sitemap_root(roots) or f"{origin}/sitemap.xml")
+        if kind == "index":  # one child only: every fetch costs a rate-limit slot
+            children = [e.loc for e in entries if not e.loc.lower().endswith(".gz")]
+            child = pick_sitemap_child(children, self.page_url)
+            entries = self._read_sitemap(child)[1] if child else []
+        found = filter_product_entries(entries, self.page_url, MAX_SITEMAP_CANDIDATES)
+        return [Candidate(url=e.loc, title=e.title, image_url=e.image) for e in found]
 
     # -- candidates -> entries --
 
@@ -321,90 +337,122 @@ class _Run:
             return "shopify"
         return "generic"
 
-    def _scrape(self, url: str) -> tuple[ScrapeResult, str] | None:
-        """Enrich a URL-only candidate with the add-by-URL scraper chain; None to skip it."""
+    def _is_shopify(self, url: str) -> bool:
+        if product_handle(url) is None:
+            return False
+        if self.retailer is not None:
+            return self.retailer.scraper_key == "shopify"
+        return self.shopify_page
+
+    def _enrich_shopify(self, c: Candidate) -> tuple[Candidate, str]:
+        origin, handle = _origin(c.url), product_handle(c.url)
+        response = self._get(f"{origin}/products/{handle}.js", "json")
+        found = parse_listing_json(response.text, origin)
+        return self._merged(c, found, self.page_cur), "shopify"
+
+    def _enrich_generic(self, c: Candidate) -> tuple[Candidate, str]:
+        if self.retailer is not None:
+            scraper = get_scraper_by_key(self.retailer.scraper_key)
+            if scraper is None:
+                raise UnsupportedURLError("No scraper for this store")
+            result = scrape(
+                c.url, scraper, domain=self.fetch_domain, rate_limit_seconds=self.spacing
+            )
+            key = scraper.key
+        else:
+            detection = detect(c.url, domain=self.fetch_domain, rate_limit_seconds=self.spacing)
+            result, key = detection.result, detection.scraper.key
+        found = Candidate(
+            url=c.url,
+            title=result.title,
+            image_url=result.image_url,
+            price=result.price,
+            in_stock=result.in_stock,
+        )
+        return self._merged(c, found, result.currency), key
+
+    @staticmethod
+    def _merged(c: Candidate, found: Candidate, currency: str | None) -> Candidate:
+        """`c` (sitemap title and image) updated with what a product fetch found. Raises
+        ParseError for a currency we don't support."""
+        resolved = resolve_currency(currency, c.url)
+        if resolved not in SUPPORTED_CURRENCIES:
+            raise ParseError("Unsupported currency", code="unsupported_currency")
+        return replace(
+            c,
+            title=found.title or c.title,
+            image_url=found.image_url or c.image_url,
+            price=found.price,
+            price_max=found.price_max,
+            currency=resolved,
+            in_stock=found.in_stock,
+            variants=found.variants,
+        )
+
+    def _enrich(self, c: Candidate) -> tuple[Candidate, str] | None:
+        """Price an unpriced candidate with one product fetch. None keeps it unpriced; a
+        foreign currency drops it (ParseError propagates for the caller to count)."""
         self._tick()
         try:
-            if self.retailer is not None:
-                scraper = get_scraper_by_key(self.retailer.scraper_key)
-                if scraper is None:
-                    return None
-                result = scrape(
-                    url, scraper, domain=self.fetch_domain, rate_limit_seconds=self.spacing
-                )
-                return result, scraper.key
-            detection = detect(url, domain=self.fetch_domain, rate_limit_seconds=self.spacing)
-            return detection.result, detection.scraper.key
+            if self._is_shopify(c.url):
+                return self._enrich_shopify(c)
+            return self._enrich_generic(c)
         except FetchError as exc:
             self._note(exc)
         except ParseError as exc:
             if exc.code == "unsupported_currency":
-                self.currency_dropped += 1
+                raise
         except UnsupportedURLError:
             pass
         return None
 
     def _collect(self, strategy: str, candidates: list[Candidate]) -> tuple[list[Entry], int]:
-        """Dedupe, drop foreign currencies, then enrich URL-only candidates in order until the
-        deadline or the cap. Returns (entries, candidates seen)."""
+        """Dedupe, give every candidate a title and currency (dropping foreign currencies and
+        untitled ones), then price the unpriced ones in order with whatever budget is left.
+        Priced items come first. Returns (entries, candidates seen)."""
         seen: dict[str, Candidate] = {}
         for c in candidates:
             if not host_matches(c.url, self.fetch_domain):
                 continue
             url = _normalize(c.url)
             previous = seen.get(url)
-            if previous is None or (previous.url_only and not c.url_only):
+            if previous is None or (previous.price is None and c.price is not None):
                 seen[url] = replace(c, url=url)
         pending: list[Candidate] = []
         for c in seen.values():
-            if c.url_only:
-                pending.append(c)
-                continue
-            currency = resolve_currency(c.currency, c.url)
+            currency = resolve_currency(c.currency or self.page_cur, c.url)
             if currency not in SUPPORTED_CURRENCIES:
                 self.currency_dropped += 1
                 continue
-            pending.append(replace(c, currency=currency))
+            title = c.title or title_from_url(c.url)
+            if title is None:
+                continue
+            pending.append(replace(c, title=title, currency=currency))
 
-        cap = self.settings.DISCOVERY_MAX_ITEMS
-        entries: list[Entry] = []
-        for c in pending:
-            if len(entries) >= cap:
-                break
-            if not c.url_only:
-                entries.append((c, self._key_for(strategy, c.url)))
+        chosen = pending[: self.settings.DISCOVERY_MAX_ITEMS]
+        entries: list[Entry | None] = [(c, self._key_for(strategy, c.url)) for c in chosen]
+        for index, c in enumerate(chosen):
+            if c.price is not None:
                 continue
             try:
-                scraped = self._scrape(c.url)
+                enriched = self._enrich(c)
             except _OutOfTime:
                 break
-            if scraped is None:
-                continue
-            result, key = scraped
-            currency = resolve_currency(result.currency, c.url)
-            if currency not in SUPPORTED_CURRENCIES:
+            except ParseError:  # unsupported currency
                 self.currency_dropped += 1
+                entries[index] = None
                 continue
-            entries.append(
-                (
-                    Candidate(
-                        url=c.url,
-                        title=result.title,
-                        image_url=result.image_url,
-                        price=result.price,
-                        currency=currency,
-                        in_stock=result.in_stock,
-                    ),
-                    key,
-                )
-            )
-        return entries, len(pending)
+            if enriched is not None:
+                entries[index] = enriched
+        kept = [e for e in entries if e is not None]
+        priced = [e for e in kept if e[0].price is not None]
+        return priced + [e for e in kept if e[0].price is None], len(pending)
 
     def run(self) -> tuple[Strategy | None, list[Entry], int]:
         # The input page is the one fetch whose failure the user sees (no budget check).
         try:
             page = fetch(
-                self.source_url,
+                self.fetch_url,
                 domain=self.fetch_domain,
                 rate_limit_seconds=self.spacing,
             )
@@ -413,12 +461,20 @@ class _Run:
             raise map_scrape_error(exc) from exc
         self.page_url = page.url
         self.shopify_page = looks_like_shopify(page)
-
-        layers: list[tuple[str, Callable[[], list[Candidate]]]] = []
         if self.shopify_page:
-            layers.append(("shopify", lambda: self._shopify(page)))
+            self.page_cur = page_currency(page.text)
+
+        # Every fetch to a new store costs a 5 s rate-limit slot, and big Shopify stores refuse
+        # /products.json (403/404/429), so the feed only goes first on a collection page, where
+        # it is the right source. Elsewhere the sitemap comes first and the feed is a fallback.
+        shopify = ("shopify", lambda: self._shopify(page))
+        layers: list[tuple[str, Callable[[], list[Candidate]]]] = []
+        if self.shopify_page and _COLLECTION_PATH.match(urlsplit(self.page_url).path):
+            layers.append(shopify)
         layers.append(("structured_data", lambda: self._structured(page)))
         layers.append(("sitemap", self._sitemap))
+        if self.shopify_page and shopify not in layers:
+            layers.append(shopify)
         for name, layer in layers:
             try:
                 entries, total = self._collect(name, layer())
@@ -494,6 +550,7 @@ def discover(
     run = _Run(
         db,
         source_url=normalized,
+        fetch_url=strip_tracking_params(urlsplit(url)._replace(fragment="").geturl()),
         domain=domain,
         retailer=retailer,
         deadline=Deadline(settings.DISCOVERY_BUDGET_SECONDS, clock),
@@ -651,42 +708,64 @@ def _add_seeded(
     record: DiscoveryRecord,
     item: StoredItem,
     variant: ListingVariant | None,
+    probe: "_Probe | None" = None,
 ) -> tuple[Product, Watch, bool]:
     """Create the watch (and the product and retailer if new) from discovery data, without
-    scraping. Returns (product, watch, watch_is_new)."""
+    scraping; an item with no price becomes a never-scraped product, unless `probe` holds
+    its live scrape. Returns (product, watch, watch_is_new)."""
     url = _variant_url(item.url, variant.id) if variant else item.url
     product, watch = _existing(db, user, url)
     if product is None:
         domain = domain_of(url)
         retailer = find_retailer(db, domain)
         if retailer is not None:
-            _check_retailer_usable(retailer)
+            if not (probe and probe.blocked):  # the cooldown the probe set doesn't fail the add
+                _check_retailer_usable(retailer)
         else:
             retailer = Retailer(
                 name=domain,
                 domain=domain,
-                scraper_key=item.scraper_key,
+                scraper_key=(probe.scraper_key if probe else None) or item.scraper_key,
                 active=True,
                 rate_limit_seconds=NEW_RETAILER_RATE_LIMIT_SECONDS,
             )
         price = variant.price if variant is not None else item.price
-        assert price is not None
-        result = ScrapeResult(
-            price=price,
-            in_stock=variant.in_stock if variant is not None else item.in_stock,
-            title=item.title,
-            external_id=variant.id if variant is not None else None,
-            currency=item.currency,
-            image_url=item.image_url,
-        )
-        product, _ = create_product(
-            db,
-            normalized=url,
-            domain=domain,
-            retailer=retailer,
-            result=result,
-            scraped_at=record.created_at,
-        )
+        if price is None and probe is not None and probe.key == item.key and probe.result:
+            product, _ = create_product(
+                db,
+                normalized=url,
+                domain=domain,
+                retailer=retailer,
+                result=probe.result,
+                scraped_at=datetime.now(UTC),
+            )
+        elif price is None:  # priced by the scheduler after adding (SPEC 19.5)
+            product, _ = create_unpriced_product(
+                db,
+                normalized=url,
+                domain=domain,
+                retailer=retailer,
+                title=item.title,
+                currency=item.currency,
+                image_url=item.image_url,
+            )
+        else:
+            result = ScrapeResult(
+                price=price,
+                in_stock=variant.in_stock if variant is not None else item.in_stock,
+                title=item.title,
+                external_id=variant.id if variant is not None else None,
+                currency=item.currency,
+                image_url=item.image_url,
+            )
+            product, _ = create_product(
+                db,
+                normalized=url,
+                domain=domain,
+                retailer=retailer,
+                result=result,
+                scraped_at=record.created_at,
+            )
         watch = None
     if watch is not None:
         return product, watch, False
@@ -696,38 +775,115 @@ def _add_seeded(
     return product, watch, True
 
 
-def _add_live(db: Session, user: User, item: StoredItem) -> tuple[Product, Watch, bool]:
-    product, watch = _existing(db, user, item.url)
-    if product is not None and watch is not None:
-        return product, watch, False
-    product, watch, _ = add_product_for_user(db, user, item.url)
-    return product, watch, True
+@dataclass
+class _Probe:
+    """The live scrape of one unpriced item of a store that has never been read (SPEC 19.5)."""
+
+    key: str  # the probed item
+    result: ScrapeResult | None = None  # set on success (currency resolved and supported)
+    scraper_key: str | None = None  # the scraper that produced `result`
+    unreadable: bool = False  # the store's product pages can't be read at all
+    error: AddProductError | None = None  # this one item fails; the store is readable
+    blocked: bool = False  # the probe just put the retailer in cooldown
+
+
+_STRUCTURAL_PARSE = frozenset({"no_product_data", "no_price", "ambiguous_price", "parse_failed"})
+_STRUCTURAL_FETCH = frozenset({"not_found", "offsite_redirect", "disallowed_by_robots"})
+UNREADABLE_MESSAGE = "PriceWatch can't read prices from this store's product pages."
+
+
+def _run_probe(db: Session, item: StoredItem, retailer: Retailer | None) -> _Probe:
+    """Scrape `item` once with the single-add chain. Transient failures leave an empty probe."""
+    probe = _Probe(item.key)
+    domain = retailer.domain if retailer else domain_of(item.url)
+    spacing = retailer.rate_limit_seconds if retailer else NEW_RETAILER_RATE_LIMIT_SECONDS
+    try:
+        if retailer is not None:
+            scraper = get_scraper_by_key(retailer.scraper_key)
+            if scraper is None:
+                return probe
+            result = scrape(item.url, scraper, domain=domain, rate_limit_seconds=spacing)
+            scraper_key = scraper.key
+        else:
+            detection = detect(item.url, domain=domain, rate_limit_seconds=spacing)
+            result, scraper_key = detection.result, detection.scraper.key
+        currency = resolve_currency(result.currency or item.currency, item.url)
+        if currency not in SUPPORTED_CURRENCIES:
+            raise ParseError("Unsupported currency", code="unsupported_currency")
+    except FetchError as exc:
+        if exc.code == "blocked" and retailer is not None:
+            mark_blocked(db, retailer, exc)
+            probe.blocked = True
+        probe.unreadable = exc.code in _STRUCTURAL_FETCH
+    except UnsupportedURLError:
+        probe.unreadable = True
+    except ParseError as exc:
+        if exc.code in _STRUCTURAL_PARSE:
+            probe.unreadable = True
+        else:
+            probe.error = map_scrape_error(exc)
+    else:
+        probe.result = replace(
+            result, currency=currency, image_url=result.image_url or item.image_url
+        )
+        probe.scraper_key = scraper_key
+    return probe
+
+
+def _probe_unverified_stores(
+    db: Session, user: User, chosen: list[tuple[StoredItem, ListingVariant | None]]
+) -> dict[str, _Probe]:
+    """Probe the first new unpriced item of each store with no successfully scraped product."""
+    probes: dict[str, _Probe] = {}
+    seen: set[str] = set()
+    for item, variant in chosen:
+        if variant is not None or item.price is not None:
+            continue
+        domain = domain_of(item.url)
+        if domain in seen or _existing(db, user, item.url)[0] is not None:
+            continue
+        seen.add(domain)
+        retailer = find_retailer(db, domain)
+        if retailer is not None:
+            try:
+                _check_retailer_usable(retailer)
+            except AddProductError:
+                continue  # the per-item add reports it
+            scraped = db.scalar(
+                select(Product.id)
+                .where(Product.retailer_id == retailer.id, Product.last_scraped_at.is_not(None))
+                .limit(1)
+            )
+            if scraped is not None:
+                continue
+        probes[domain] = _run_probe(db, item, retailer)
+    return probes
 
 
 def add_discovered(
     db: Session, user: User, discovery_id: str, selections: list[tuple[str, str | None]]
 ) -> AddOutcome:
-    """Bulk add from a cached discovery. One savepoint per seeded item, so a failure never
+    """Bulk add from a cached discovery. One savepoint per item, so a failure never
     rolls back the others; committed once at the end."""
     record = discovery_cache.get(discovery_id, user.id)
     if record is None:
         raise DiscoveryError("discovery_expired", EXPIRED_MESSAGE, 404)
     chosen = _validate(record, selections)
 
+    probes = _probe_unverified_stores(db, user, chosen)
     outcome = AddOutcome([], [], [])
-    live = 0
     for item, variant in chosen:
+        probe = probes.get(domain_of(item.url)) if variant is None and item.price is None else None
+        if probe is not None:
+            if probe.unreadable and _existing(db, user, item.url)[0] is None:
+                outcome.failed.append((item.key, "store_unreadable", UNREADABLE_MESSAGE))
+                continue
+            if probe.key == item.key and probe.error is not None:
+                outcome.failed.append((item.key, probe.error.code, probe.error.message))
+                continue
         try:
-            if item.price is None:
-                if live >= MAX_LIVE_ADDS:
-                    raise AddProductError(
-                        "price_unknown", "Add this one from its product URL.", 400
-                    )
-                live += 1
-                product, watch, new_watch = _add_live(db, user, item)
-            else:
-                with db.begin_nested():
-                    product, watch, new_watch = _add_seeded(db, user, record, item, variant)
+            with db.begin_nested():
+                product, watch, new_watch = _add_seeded(db, user, record, item, variant, probe)
         except AddProductError as exc:
             outcome.failed.append((item.key, exc.code, exc.message))
             continue

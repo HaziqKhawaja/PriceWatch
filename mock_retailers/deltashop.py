@@ -129,6 +129,30 @@ def product_js(product: Product, origin: str) -> dict:
     }
 
 
+def sitemap_index_xml(origin: str) -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"<sitemap><loc>{origin}/sitemap_products_1.xml</loc></sitemap></sitemapindex>"
+    )
+
+
+def sitemap_products_xml(origin: str) -> str:
+    """Shopify-style product sitemap: each `<url>` carries `<image:image>` loc and title."""
+    entries = "".join(
+        f"<url><loc>{origin}/products/{p.handle}</loc>"
+        f"<image:image><image:loc>{_image(origin, p)}</image:loc>"
+        f"<image:title>{escape(p.title)}</image:title></image:image></url>"
+        for p in PRODUCTS.values()
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+        'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">'
+        f"{entries}</urlset>"
+    )
+
+
 def _page(title: str, body: str) -> str:
     # cdn.shopify.com and og:price:currency are the markers discovery looks for.
     return (

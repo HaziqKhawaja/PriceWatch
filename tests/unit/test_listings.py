@@ -7,10 +7,15 @@ from app.scrapers.listings import (
     MAX_SITEMAP_BYTES,
     Candidate,
     ListingParseError,
-    filter_product_urls,
+    SitemapEntry,
+    filter_product_entries,
     parse_shopify_products,
     parse_sitemap,
     parse_structured_candidates,
+    pick_sitemap_child,
+    pick_sitemap_root,
+    sitemap_product_score,
+    title_from_url,
 )
 
 PAGE = "https://shop.example/collections/all"
@@ -271,11 +276,41 @@ NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 def test_parse_urlset_and_index():
     urlset = f'<?xml version="1.0"?><urlset xmlns="{NS}"><url><loc> https://a.example/p/1 </loc></url><url><lastmod>x</lastmod></url><url><loc>https://a.example/p/2</loc></url></urlset>'
     index = f'<sitemapindex xmlns="{NS}"><sitemap><loc>https://a.example/s1.xml</loc></sitemap></sitemapindex>'
-    assert parse_sitemap(urlset) == ("urlset", ["https://a.example/p/1", "https://a.example/p/2"])
-    assert parse_sitemap(index) == ("index", ["https://a.example/s1.xml"])
+    assert parse_sitemap(urlset) == (
+        "urlset",
+        [SitemapEntry("https://a.example/p/1"), SitemapEntry("https://a.example/p/2")],
+    )
+    assert parse_sitemap(index) == ("index", [SitemapEntry("https://a.example/s1.xml")])
     assert parse_sitemap("<urlset><url><loc>http://a.example/p/1</loc></url><other/></urlset>")[
         1
-    ] == ["http://a.example/p/1"]
+    ] == [SitemapEntry("http://a.example/p/1")]
+
+
+IMG = "http://www.google.com/schemas/sitemap-image/1.1"
+
+
+def test_parse_sitemap_entries_carry_image_title_and_first_image():
+    text = (
+        f'<urlset xmlns="{NS}" xmlns:image="{IMG}">'
+        "<url><loc>https://a.example/products/mug</loc>"
+        "<image:image><image:loc> https://cdn.example/1.jpg </image:loc>"
+        "<image:title>Blue Mug</image:title></image:image>"
+        "<image:image><image:loc>https://cdn.example/2.jpg</image:loc>"
+        "<image:title>Other</image:title></image:image></url>"
+        "<url><loc>https://a.example/products/bare</loc></url>"
+        "<url><loc>https://a.example/products/plain</loc><title>Plain Title</title></url>"
+        "<url><loc>https://a.example/products/blank</loc>"
+        "<image:image><image:loc/><image:title> </image:title></image:image></url>"
+        "</urlset>"
+    )
+    kind, entries = parse_sitemap(text)
+    assert kind == "urlset"
+    assert entries == [
+        SitemapEntry("https://a.example/products/mug", "Blue Mug", "https://cdn.example/1.jpg"),
+        SitemapEntry("https://a.example/products/bare"),
+        SitemapEntry("https://a.example/products/plain", "Plain Title"),
+        SitemapEntry("https://a.example/products/blank"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -294,11 +329,39 @@ def test_parse_sitemap_rejects_bad_or_hostile_xml(text):
 
 def test_parse_sitemap_size_cap():
     filler = "<url><loc>https://a.example/p/1</loc></url>" * (MAX_SITEMAP_BYTES // 40)
-    with pytest.raises(ListingParseError, match="5 MB"):
+    with pytest.raises(ListingParseError, match="10 MB"):
         parse_sitemap(f"<urlset>{filler}</urlset>")
 
 
-def test_filter_product_urls():
+def test_parse_truncated_urlset_keeps_complete_entries():
+    text = (
+        '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        "<url><loc>https://a.example/p/one</loc></url>"
+        "<url><loc>https://a.example/p/two</loc></url>"
+        "<url><loc>https://a.example/p/thr"
+    )
+    kind, entries = parse_sitemap(text, truncated=True)
+    assert kind == "urlset"
+    assert [e.loc for e in entries] == ["https://a.example/p/one", "https://a.example/p/two"]
+
+
+def test_parse_truncated_index_keeps_complete_children():
+    text = (
+        "<sitemapindex><sitemap><loc>https://a.example/s1.xml</loc></sitemap>"
+        "<sitemap><loc>https://a.example/s2"
+    )
+    assert parse_sitemap(text, truncated=True) == (
+        "index",
+        [SitemapEntry(loc="https://a.example/s1.xml", title=None, image=None)],
+    )
+
+
+def test_parse_truncated_without_a_complete_entry_fails():
+    with pytest.raises(ListingParseError, match="no complete entry"):
+        parse_sitemap("<urlset><url><loc>https://a.exa", truncated=True)
+
+
+def test_filter_product_entries():
     urls = [
         "https://shop.example/products/a",
         "https://www.shop.example/product/b",
@@ -312,6 +375,129 @@ def test_filter_product_urls():
         "ftp://shop.example/products/y",
         "https://shop.example/products/g",
     ]
-    got = filter_product_urls(urls, "https://shop.example/", 100)
-    assert [u.rsplit("/", 1)[-1] for u in got] == ["a", "b", "c", "d", "e", "f", "g"]
-    assert len(filter_product_urls(urls, "https://shop.example/", 2)) == 2
+    entries = [SitemapEntry(u, title=u[-1]) for u in urls]
+    got = filter_product_entries(entries, "https://shop.example/", 100)
+    assert [e.loc.rsplit("/", 1)[-1] for e in got] == ["a", "b", "c", "d", "e", "f", "g"]
+    assert got[0].title == "a"
+    assert len(filter_product_entries(entries, "https://shop.example/", 2)) == 2
+
+
+@pytest.mark.parametrize(
+    ("url", "score"),
+    [
+        ("https://a.example/sitemap_products_1.xml", 3),
+        ("https://a.example/server-sitemap-index-products.xml", 3),
+        ("https://www.ikea.com/sitemaps/prod-en-US_1.xml", 2),
+        ("https://a.example/sitemaps/prod_1.xml", 2),
+        ("https://a.example/sitemap-pdp.xml", 1),
+        ("https://a.example/sitemap-items.xml", 1),
+        ("https://a.example/sitemap-sku.xml", 1),
+        ("https://a.example/sitemap.xml", 0),
+        ("https://product.example/sitemap.xml", 0),
+    ],
+)
+def test_sitemap_product_score(url, score):
+    assert sitemap_product_score(url) == score
+
+
+def test_pick_sitemap_root():
+    assert pick_sitemap_root([]) is None
+    assert pick_sitemap_root(["https://a.example/a.xml", "https://a.example/b.xml"]) == (
+        "https://a.example/a.xml"
+    )
+    assert pick_sitemap_root(
+        ["https://a.example/sitemap.xml", "https://a.example/product-sitemap.xml"]
+    ) == ("https://a.example/product-sitemap.xml")
+
+
+IKEA = [
+    "https://www.ikea.com/sitemaps/cat-et-EE_1.xml",
+    "https://www.ikea.com/sitemaps/prod-et-EE_1.xml",
+    "https://www.ikea.com/sitemaps/prod-de-DE_1.xml",
+    "https://www.ikea.com/sitemaps/prod-en-US_1.xml",
+]
+
+
+@pytest.mark.parametrize(
+    ("page", "children", "expected"),
+    [
+        # locale from /us/en/ picks the US English product sitemap, not the first one
+        ("https://www.ikea.com/us/en/", IKEA, "https://www.ikea.com/sitemaps/prod-en-US_1.xml"),
+        ("https://x.example/en-us/shop", IKEA, "https://www.ikea.com/sitemaps/prod-en-US_1.xml"),
+        ("https://x.example/en_US/shop", IKEA, "https://www.ikea.com/sitemaps/prod-en-US_1.xml"),
+        ("https://x.example/en/shop", IKEA, "https://www.ikea.com/sitemaps/prod-en-US_1.xml"),
+        (
+            "https://x.example/de/de/",
+            IKEA,
+            "https://www.ikea.com/sitemaps/prod-de-DE_1.xml",
+        ),
+        # no locale: unlocalized first, then US English, then anything else
+        (
+            "https://x.example/",
+            ["https://x.example/products-fr-FR.xml", "https://x.example/products.xml"],
+            "https://x.example/products.xml",
+        ),
+        (
+            "https://x.example/",
+            ["https://x.example/products-fr-FR.xml", "https://x.example/products-en_US.xml"],
+            "https://x.example/products-en_US.xml",
+        ),
+        (
+            "https://x.example/",
+            ["https://x.example/products-fr-FR.xml", "https://x.example/products-de-DE.xml"],
+            "https://x.example/products-fr-FR.xml",
+        ),
+        # a locale-less child beats a foreign one when the page has a locale
+        (
+            "https://x.example/us/en/",
+            ["https://x.example/products-fr-FR.xml", "https://x.example/products.xml"],
+            "https://x.example/products.xml",
+        ),
+        # product score wins over locale
+        (
+            "https://x.example/en-us/",
+            ["https://x.example/misc-en-US.xml", "https://x.example/products-fr-FR.xml"],
+            "https://x.example/products-fr-FR.xml",
+        ),
+        # a two-letter first segment that is not a locale is ignored
+        (
+            "https://x.example/dp/B0ABCDEF12",
+            ["https://x.example/products-fr-FR.xml", "https://x.example/products.xml"],
+            "https://x.example/products.xml",
+        ),
+    ],
+)
+def test_pick_sitemap_child(page, children, expected):
+    assert pick_sitemap_child(children, page) == expected
+
+
+def test_pick_sitemap_child_empty_and_bad_urls():
+    assert pick_sitemap_child([], "https://a.example/") is None
+    assert pick_sitemap_child(["https://a.example/s.xml"], "http://[bad") == (
+        "https://a.example/s.xml"
+    )
+    assert sitemap_product_score("http://[bad") == 0
+
+
+@pytest.mark.parametrize(
+    ("url", "title"),
+    [
+        ("https://a.example/products/blue-ceramic-mug", "Blue Ceramic Mug"),
+        ("https://a.example/products/blue_ceramic_mug/", "Blue Ceramic Mug"),
+        ("https://a.example/products/salt-and-pepper-set", "Salt and Pepper Set"),
+        ("https://a.example/products/the-big-one-for-the-win", "The Big One for the Win"),
+        ("https://a.example/products/t-shirt-x-large", "T Shirt x Large"),
+        ("https://www.ikea.com/us/en/p/billy-bookcase-white-00263850", "Billy Bookcase White"),
+        ("https://a.example/p/jacket-123.html", "Jacket 123"),
+        ("https://a.example/p/lamp.htm", "Lamp"),
+        ("https://a.example/p/lamp.ASPX", "Lamp"),
+        ("https://a.example/p/chair-b0abcdef12-red", "Chair Red"),
+        ("https://a.example/p/caf%C3%A9-table", "Café Table"),
+        ("https://a.example/dp/B0ABCDEF12", None),
+        ("https://a.example/p/12345678", None),
+        ("https://a.example/", None),
+        ("http://[bad", None),
+    ],
+)
+def test_title_from_url(url, title):
+    assert title_from_url(url) == title

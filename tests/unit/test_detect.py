@@ -128,7 +128,9 @@ def test_false_shopify_positive_falls_back_when_js_is_404(mock):
         headers={"X-ShopId": "1"},
     )
     page(mock, "/products/thing.js", "nope", status=404)
-    assert detect(f"http://{HOST}/products/thing", **KW).scraper.key == "generic"
+    # ShopifyScraper itself falls back to the page's structured data, so it is the scraper that ran
+    detection = detect(f"http://{HOST}/products/thing", **KW)
+    assert detection.scraper.key == "shopify" and detection.result.title
 
 
 def test_shopify_js_other_fetch_errors_propagate(mock):

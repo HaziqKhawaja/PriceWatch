@@ -101,7 +101,7 @@ def health() -> dict[str, str]:
 
 @app.get("/robots.txt", response_class=PlainTextResponse)
 def robots(request: Request) -> PlainTextResponse:
-    if _store_from_host(request) == "gammagoods":  # the sitemap-only store advertises it
+    if _store_from_host(request) == "gammagoods" or _is_delta(request):  # these advertise one
         return PlainTextResponse(f"{ROBOTS_TXT}Sitemap: {_origin(request)}/sitemap.xml\n")
     return PlainTextResponse(ROBOTS_TXT)
 
@@ -129,9 +129,18 @@ def catalog(request: Request, tick: int | None = None) -> HTMLResponse:
 
 @app.get("/sitemap.xml")
 def sitemap(request: Request) -> Response:
+    if _is_delta(request):  # Shopify-style: an index pointing at the product sitemap
+        return Response(deltashop.sitemap_index_xml(_origin(request)), media_type="application/xml")
     if _store_from_host(request) != "gammagoods":
         return _not_found()
     return Response(render_gammagoods_sitemap(_origin(request)), media_type="application/xml")
+
+
+@app.get("/sitemap_products_1.xml")
+def delta_sitemap_products(request: Request) -> Response:
+    if not _is_delta(request):
+        return _not_found()
+    return Response(deltashop.sitemap_products_xml(_origin(request)), media_type="application/xml")
 
 
 @app.get("/products.json")

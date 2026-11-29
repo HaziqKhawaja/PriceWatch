@@ -9,7 +9,7 @@ import responses
 from sqlalchemy import func, select
 
 from app.config import get_settings
-from app.models import PriceSnapshot, Product, Retailer, Watch
+from app.models import PriceSnapshot, Product, Retailer, User, Watch
 from app.services import discovery as service
 from app.services.auth import create_access_token, create_user
 from app.services.tokens import create_image_token
@@ -220,15 +220,16 @@ def test_url_only_item_list_is_enriched_on_a_new_domain(client, auth_headers, mo
     )
     page(mock_http, f"{SHOP}/shop", listing)
     page(mock_http, f"{SHOP}/products/1", product_page("One", "10.00"))
-    page(mock_http, f"{SHOP}/products/2", "<html>no data</html>")  # skipped
+    page(mock_http, f"{SHOP}/products/2", "<html>no data</html>")  # stays unpriced
     page(mock_http, f"{SHOP}/products/3", product_page("Three", "30.00"))
     body = run(client, auth_headers, f"{SHOP}/shop").json()
     assert body["strategy"] == "structured_data"
     assert [(i["title"], i["price"]) for i in body["items"]] == [
         ("One", "10.00"),
         ("Three", "30.00"),
+        ("2", None),  # priced first; the failed one keeps its URL-derived title
     ]
-    assert body["total_found"] == 3 and body["truncated"] is True
+    assert body["total_found"] == 3 and body["truncated"] is False
     assert body["items"][0]["image_url"] is not None
 
 
@@ -292,19 +293,65 @@ def test_sitemap_index_prefers_product_children_and_skips_gz(client, auth_header
     assert f"{SHOP}/sitemap_products_1.xml.gz" not in fetched
 
 
-def test_layer_order_shopify_before_structured_data(client, auth_headers, mock_http):
+SITEMAP_TWO = (
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+    f"<url><loc>{SHOP}/products/lamp</loc></url>"
+    f"<url><loc>{SHOP}/products/desk-chair</loc></url>"
+    "</urlset>"
+)
+
+
+def test_shopify_homepage_reads_the_sitemap_before_the_feed(client, auth_headers, mock_http):
+    # Big Shopify stores refuse /products.json and every fetch costs a rate-limit slot, so on
+    # a homepage the sitemap goes first; the feed is only a fallback.
     robots(mock_http)
-    data = ld(
-        {"@type": "Product", "name": "Other", "url": "/products/other", "offers": {"price": "1"}}
-    )
-    page(mock_http, SHOP, shopify_home(data))
-    page(
-        mock_http,
+    page(mock_http, SHOP, shopify_home())
+    page(mock_http, f"{SHOP}/sitemap.xml", SITEMAP_TWO, "application/xml")
+    feed = mock_http.get(
         f"{SHOP}/products.json?limit=60",
-        json.dumps(shopify_products()),
-        "application/json",
+        body=json.dumps(shopify_products()),
+        content_type="application/json",
     )
-    assert run(client, auth_headers).json()["strategy"] == "shopify"
+    body = run(client, auth_headers).json()
+    assert body["strategy"] == "sitemap"
+    assert [i["title"] for i in body["items"]] == ["Lamp", "Desk Chair"]
+    assert feed.call_count == 0
+
+
+def test_shopify_collection_page_reads_the_feed_first(client, auth_headers, mock_http):
+    setup_shopify(mock_http, "/collections/sale")
+    sitemap = mock_http.get(f"{SHOP}/sitemap.xml", body=SITEMAP_TWO, content_type="application/xml")
+    assert run(client, auth_headers, f"{SHOP}/collections/sale").json()["strategy"] == "shopify"
+    assert sitemap.call_count == 0
+
+
+def test_running_out_of_time_in_the_sitemap_layer_returns_empty(
+    client, auth_headers, mock_http, monkeypatch
+):
+    monkeypatch.setenv("DISCOVERY_BUDGET_SECONDS", "1")  # < spacing + 1: no further fetches
+    get_settings.cache_clear()
+    robots(mock_http)
+    page(mock_http, SHOP, "<html><body>No product data</body></html>")
+    sitemap = mock_http.get(f"{SHOP}/sitemap.xml", body=SITEMAP_TWO, content_type="application/xml")
+    try:
+        body = run(client, auth_headers).json()
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+    assert body["strategy"] is None and body["items"] == []
+    assert sitemap.call_count == 0
+
+
+def test_page_is_fetched_as_given_with_its_trailing_slash(client, auth_headers, mock_http):
+    # Normalizing drops the slash; fetching that form would cost a redirect hop (a 5 s slot).
+    robots(mock_http)
+    offer = {"price": "9", "priceCurrency": "USD"}
+    data = ld({"@type": "Product", "name": "Lamp", "url": "/p/lamp", "offers": offer})
+    given = mock_http.get(f"{SHOP}/us/en/", body=f"<html>{data}</html>", content_type="text/html")
+    body = run(client, auth_headers, f"{SHOP}/us/en/?utm_source=x#top").json()
+    assert given.call_count == 1
+    assert body["source_url"] == f"{SHOP}/us/en"  # the cache key stays normalized
+    assert body["strategy"] == "structured_data"
 
 
 def test_falls_through_empty_layers(client, auth_headers, mock_http):
@@ -487,7 +534,7 @@ def test_input_page_blocked_sets_cooldown(
     assert retailer.blocked_until is not None
 
 
-def test_block_during_later_layer_sets_cooldown_and_stops(
+def test_blocked_sitemap_fetch_never_sets_a_cooldown(
     client, auth_headers, seed_retailers, db_session, mock_http
 ):
     host = "http://betamart.mock:8080"
@@ -497,7 +544,7 @@ def test_block_during_later_layer_sets_cooldown_and_stops(
     resp = run(client, auth_headers, f"{host}/catalog")
     assert resp.status_code == 200 and resp.json()["items"] == []
     retailer = db_session.scalar(select(Retailer).where(Retailer.domain == "betamart.mock"))
-    assert retailer.blocked_until is not None
+    assert retailer.blocked_until is None
 
 
 def test_url_too_long_is_422(client, auth_headers):
@@ -763,10 +810,10 @@ def test_failure_does_not_roll_back_other_items(
     body = discovered(client, auth_headers, mock_http)
     real = service._add_seeded
 
-    def flaky(db, user, record, item, variant):
+    def flaky(db, user, record, item, variant, probe=None):
         if item.key == "i0":
             raise service.AddProductError("blocked", "nope", 502)
-        return real(db, user, record, item, variant)
+        return real(db, user, record, item, variant, probe)
 
     monkeypatch.setattr(service, "_add_seeded", flaky)
     resp = add(client, auth_headers, body["discovery_id"], ("i0", None), ("i1", "21")).json()
@@ -797,28 +844,490 @@ def null_price_discovery(client, headers, mock_http, count):
     return run(client, headers, f"{SHOP}/shop").json()
 
 
-def test_price_unknown_items_scrape_live_up_to_five(client, auth_headers, mock_http):
-    body = null_price_discovery(client, auth_headers, mock_http, 7)
-    for n in range(7):
-        page(mock_http, f"{SHOP}/products/n{n}", product_page(f"Live {n}", f"{n + 1}.00"))
-    keys = [(f"i{n}", None) for n in range(7)]
+def test_unpriced_items_are_added_without_scraping_or_a_limit(
+    client, auth_headers, mock_http, db_session
+):
+    body = null_price_discovery(client, auth_headers, mock_http, 8)
+    assert all(i["price"] is None for i in body["items"])
+    page(mock_http, f"{SHOP}/products/n0", product_page("N0", "7.00"))
+    calls = len(mock_http.calls)
+    keys = [(f"i{n}", None) for n in range(8)]
     resp = add(client, auth_headers, body["discovery_id"], *keys).json()
-    assert [a["title"] for a in resp["added"]] == [f"Live {n}" for n in range(5)]
-    assert [(f["key"], f["code"], f["message"]) for f in resp["failed"]] == [
-        ("i5", "price_unknown", "Add this one from its product URL."),
-        ("i6", "price_unknown", "Add this one from its product URL."),
-    ]
-
-
-def test_price_unknown_live_failure_and_existing_watch(client, auth_headers, mock_http, db_session):
-    body = null_price_discovery(client, auth_headers, mock_http, 3)
-    page(mock_http, f"{SHOP}/products/n0", "<html>no product data</html>")
-    page(mock_http, f"{SHOP}/products/n1", product_page("Live", "3.00"))
-    first = add(client, auth_headers, body["discovery_id"], ("i0", None), ("i1", None)).json()
-    assert [f["code"] for f in first["failed"]] == ["no_product_data"]
-    assert list(first["product_ids"]) == ["i1"]
-    assert len(first["added"]) == 1
+    assert resp["failed"] == [] and len(resp["added"]) == 8
+    assert len(mock_http.calls) == calls + 1  # a single probe fetch, nothing else
+    probed = resp["added"][0]
+    assert probed["current_price"] == "7.00"
+    first = resp["added"][1]
+    assert first["title"] == "N1" and first["current_price"] is None
+    assert first["in_stock"] is None and first["last_scraped_at"] is None
+    assert first["currency"] == "USD" and first["scrape_status"] == "ok"
+    products = db_session.scalars(select(Product).order_by(Product.id)).all()
+    unpriced_products = [p for p in products if p.last_scraped_at is None]
+    assert len(unpriced_products) == 7
+    assert all(p.next_scrape_at <= datetime.now(UTC) for p in unpriced_products)  # due next tick
+    assert db_session.scalar(select(func.count()).select_from(PriceSnapshot)) == 1
+    retailer = db_session.scalar(select(Retailer).where(Retailer.domain == "shop.example"))
+    assert retailer is not None and retailer.rate_limit_seconds == 5
     again = add(client, auth_headers, body["discovery_id"], ("i1", None)).json()
     assert again["added"] == [] and len(again["already_watching"]) == 1
-    existing = db_session.scalar(select(Product).where(Product.url == f"{SHOP}/products/n1"))
-    assert existing.current_price == Decimal("3.00")
+
+
+def test_unpriced_product_is_readable_everywhere(client, auth_headers, mock_http):
+    body = null_price_discovery(client, auth_headers, mock_http, 1)
+    [added] = add(client, auth_headers, body["discovery_id"], ("i0", None)).json()["added"]
+    pid = added["id"]
+
+    summary = client.get("/api/v1/watches/summary", headers=auth_headers).json()
+    [row] = summary["items"]
+    assert row["last_scraped_at"] is None
+    assert row["trend"]["points"] == [] and row["trend"]["pct_change"] is None
+    assert row["product"]["current_price"] is None
+
+    product = client.get(f"/api/v1/products/{pid}", headers=auth_headers).json()
+    assert product["current_price"] is None and product["last_scraped_at"] is None
+
+    history = client.get(f"/api/v1/products/{pid}/history", headers=auth_headers).json()
+    assert history["items"] == [] and history["total"] == 0
+
+    for query in ("", "?hours=24", "?days=7&include_outliers=true"):
+        trends = client.get(f"/api/v1/products/{pid}/trends{query}", headers=auth_headers)
+        assert trends.status_code == 200
+        assert trends.json()["series"] == []
+        assert trends.json()["stats"]["current"] is None
+
+    for query in ("", "?normalized=true", "?days=30"):
+        csv = client.get(f"/api/v1/products/{pid}/history.csv{query}", headers=auth_headers)
+        assert csv.status_code == 200
+        assert csv.text.splitlines()[0].startswith(("scraped_at", "date"))
+        assert len(csv.text.splitlines()) == 1
+
+    watches = client.get("/api/v1/watches", headers=auth_headers).json()
+    assert watches["total"] == 1
+
+
+# sitemap-first discovery on real-store shapes -------------------------------------------
+
+SM_NS = (
+    'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+    'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"'
+)
+
+
+def urlset(*entries):
+    """entries: (url, image title or None, image url or None)."""
+    body = ""
+    for url, title, image in entries:
+        img = ""
+        if title or image:
+            img = (
+                f"<image:image><image:loc>{image or ''}</image:loc>"
+                f"<image:title>{title or ''}</image:title></image:image>"
+            )
+        body += f"<url><loc>{url}</loc>{img}</url>"
+    return f"<urlset {SM_NS}>{body}</urlset>"
+
+
+def js_product(handle, prices, title=None):
+    return json.dumps(
+        {
+            "title": title or handle.title(),
+            "handle": handle,
+            "featured_image": f"//cdn.shopify.com/{handle}.png",
+            "variants": [
+                {"id": 100 + n, "title": f"V{n}", "price": cents, "available": n % 2 == 0}
+                for n, cents in enumerate(prices)
+            ],
+        }
+    )
+
+
+def test_shopify_with_forbidden_feed_falls_back_to_sitemap_and_enriches(
+    client, auth_headers, mock_http, db_session
+):
+    """Gymshark shape: products.json 403 must not abort the run or set a cooldown."""
+    robots(mock_http, body=f"User-agent: *\nSitemap: {SHOP}/sitemap.xml\n")
+    page(mock_http, SHOP, shopify_home())
+    page(mock_http, f"{SHOP}/products.json?limit=60", "denied", status=403)
+    index = f"<sitemapindex {SM_NS}><sitemap><loc>{SHOP}/sitemap_pages_1.xml</loc></sitemap>"
+    index += f"<sitemap><loc>{SHOP}/sitemap_products_1.xml</loc></sitemap></sitemapindex>"
+    page(mock_http, f"{SHOP}/sitemap.xml", index, "application/xml")
+    page(
+        mock_http,
+        f"{SHOP}/sitemap_products_1.xml",
+        urlset(
+            (f"{SHOP}/products/cedar-wool-beanie", "Cedar Wool Beanie", "https://cdn.x/a.png"),
+            (f"{SHOP}/products/trail-jacket", None, None),
+            (f"{SHOP}/products/broken-thing", None, None),
+            (f"{SHOP}/products/plain-mug", "Plain Mug", None),
+            (f"{SHOP}/products/00263850", None, None),  # id-only slug: dropped
+        ),
+        "application/xml",
+    )
+    page(
+        mock_http,
+        f"{SHOP}/products/cedar-wool-beanie.js",
+        js_product("cedar-wool-beanie", [2400], "Cedar Wool Beanie (Real)"),
+        "application/json",
+    )
+    page(
+        mock_http,
+        f"{SHOP}/products/trail-jacket.js",
+        js_product("trail-jacket", [8900, 9400, 8900], "Trail Jacket"),
+        "application/json",
+    )
+    page(mock_http, f"{SHOP}/products/broken-thing.js", "gone", status=404)
+    page(mock_http, f"{SHOP}/products/plain-mug.js", "{not json", "application/json")
+    resp = run(client, auth_headers)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["strategy"] == "sitemap" and body["total_found"] == 4
+    beanie, jacket, broken, mug = body["items"]
+    assert (beanie["title"], beanie["price"], beanie["variants"]) == (
+        "Cedar Wool Beanie (Real)",
+        "24.00",
+        None,
+    )
+    assert beanie["image_url"] is not None
+    assert (jacket["title"], jacket["price"], jacket["price_max"]) == (
+        "Trail Jacket",
+        "89.00",
+        "94.00",
+    )
+    assert [v["price"] for v in jacket["variants"]] == ["89.00", "94.00", "89.00"]
+    # unenriched items keep their sitemap or URL-derived titles, without a price
+    assert (broken["title"], broken["price"]) == ("Broken Thing", None)
+    assert (mug["title"], mug["price"]) == ("Plain Mug", None)
+    fetched = [c.request.url for c in mock_http.calls]
+    assert f"{SHOP}/sitemap_pages_1.xml" not in fetched  # one child only
+    assert len([u for u in fetched if "sitemap" in u]) == 2
+    assert db_session.scalar(select(Retailer)) is None  # discovery never creates a retailer
+
+
+def test_rate_limited_feed_and_known_retailer_keep_no_cooldown(
+    client, auth_headers, mock_http, db_session
+):
+    retailer = Retailer(
+        name="Shop", domain="shop.example", scraper_key="shopify", active=True, rate_limit_seconds=1
+    )
+    db_session.add(retailer)
+    db_session.commit()
+    robots(mock_http)
+    page(mock_http, SHOP, shopify_home())
+    page(mock_http, f"{SHOP}/products.json?limit=60", "slow down", status=429)
+    page(
+        mock_http,
+        f"{SHOP}/sitemap.xml",
+        urlset((f"{SHOP}/products/one-thing", "One Thing", None)),
+        "application/xml",
+    )
+    one = js_product("one-thing", [500])
+    page(mock_http, f"{SHOP}/products/one-thing.js", one, "application/json")
+    body = run(client, auth_headers).json()
+    assert [(i["title"], i["price"]) for i in body["items"]] == [("One-Thing", "5.00")]
+    db_session.refresh(retailer)
+    assert retailer.blocked_until is None
+
+
+def test_blocked_product_fetch_sets_cooldown_and_keeps_the_rest_unpriced(
+    client, auth_headers, mock_http, db_session
+):
+    retailer = Retailer(
+        name="Shop", domain="shop.example", scraper_key="shopify", active=True, rate_limit_seconds=1
+    )
+    db_session.add(retailer)
+    db_session.commit()
+    robots(mock_http)
+    page(mock_http, SHOP, shopify_home())
+    page(mock_http, f"{SHOP}/products.json?limit=60", "no", status=404)
+    page(
+        mock_http,
+        f"{SHOP}/sitemap.xml",
+        urlset((f"{SHOP}/products/a-b", None, None), (f"{SHOP}/products/c-d", None, None)),
+        "application/xml",
+    )
+    page(mock_http, f"{SHOP}/products/a-b.js", "captcha", status=403)
+    body = run(client, auth_headers).json()
+    assert [(i["title"], i["price"]) for i in body["items"]] == [("A B", None), ("C D", None)]
+    db_session.refresh(retailer)
+    assert retailer.blocked_until is not None
+    assert not [c for c in mock_http.calls if c.request.url.endswith("c-d.js")]
+
+
+def test_product_sitemap_root_and_locale_child_are_chosen(client, auth_headers, mock_http):
+    robots(
+        mock_http,
+        body=(
+            f"Sitemap: {SHOP}/sitemap.xml\nSitemap: {SHOP}/sitemap.xml\n"
+            f"Sitemap: {SHOP}/sitemaps/products.xml.gz\n"
+            f"Sitemap: {SHOP}/sitemaps/index-products.xml\n"
+        ),
+    )
+    page(mock_http, f"{SHOP}/us/en/", "<html></html>")
+    children = "".join(
+        f"<sitemap><loc>{SHOP}/sitemaps/prod-{loc}_1.xml</loc></sitemap>"
+        for loc in ("et-EE", "de-DE", "en-US")
+    )
+    page(
+        mock_http,
+        f"{SHOP}/sitemaps/index-products.xml",
+        f"<sitemapindex {SM_NS}>{children}</sitemapindex>",
+        "application/xml",
+    )
+    page(
+        mock_http,
+        f"{SHOP}/sitemaps/prod-en-US_1.xml",
+        urlset((f"{SHOP}/us/en/p/billy-bookcase-white-00263850", None, None)),
+        "application/xml",
+    )
+    for loc in ("et-EE", "de-DE"):
+        page(mock_http, f"{SHOP}/sitemaps/prod-{loc}_1.xml", "<urlset/>", "application/xml")
+    mock_http.get(re.compile(rf"{SHOP}/us/en/p/.*"), status=404)
+    body = run(client, auth_headers, f"{SHOP}/us/en/").json()
+    assert [i["title"] for i in body["items"]] == ["Billy Bookcase White"]
+    fetched = [c.request.url for c in mock_http.calls]
+    assert f"{SHOP}/sitemap.xml" not in fetched
+    assert not [u for u in fetched if "et-EE" in u or "de-DE" in u]
+
+
+def test_shopify_page_in_a_foreign_currency_is_reported(client, auth_headers, mock_http):
+    robots(mock_http)
+    page(
+        mock_http,
+        SHOP,
+        '<html><head><link href="https://cdn.shopify.com/s.css">'
+        '<meta property="og:price:currency" content="EUR"></head></html>',
+    )
+    page(mock_http, f"{SHOP}/products.json?limit=60", "no", status=404)
+    page(
+        mock_http,
+        f"{SHOP}/sitemap.xml",
+        urlset((f"{SHOP}/products/some-thing", None, None)),
+        "application/xml",
+    )
+    resp = run(client, auth_headers)
+    assert resp.status_code == 400 and error(resp) == "unsupported_currency"
+
+
+# --- store probe at bulk add (SPEC 19.5) ---------------------------------------------------
+
+OTHER = "https://other.example"
+UNREADABLE = "store_unreadable"
+
+
+def seeded_record(client, db_session, *items):
+    """A cached discovery of (key, url, price) items, so tests can span several domains."""
+    now = datetime.now(UTC)
+    stored = tuple(
+        service.StoredItem(
+            key=key,
+            url=url,
+            title=key.upper(),
+            image_url=None,
+            price=price,
+            price_max=None,
+            currency="USD",
+            in_stock=None,
+            variants=None,
+            scraper_key="generic",
+        )
+        for key, url, price in items
+    )
+    record = service.DiscoveryRecord(
+        id="probe-test",
+        user_id=db_session.scalar(select(User.id)),
+        source_url=SHOP,
+        domain="shop.example",
+        strategy="sitemap",
+        total_found=len(stored),
+        created_at=now,
+        expires_at=now + timedelta(minutes=15),
+        items=stored,
+    )
+    service.discovery_cache.put(record)
+    return record.id
+
+
+def probe_calls(mock_http, host=SHOP):
+    return [c for c in mock_http.calls if c.request.url.startswith(f"{host}/products/")]
+
+
+def unpriced(*names, host=SHOP):
+    return [(n, f"{host}/products/{n}", None) for n in names]
+
+
+def test_probe_success_prices_the_probed_item_only(client, auth_headers, mock_http, db_session):
+    robots(mock_http)
+    page(mock_http, f"{SHOP}/products/a", product_page("Alpha", "42.50"))
+    did = seeded_record(client, db_session, *unpriced("a", "b", "c"))
+    resp = add(client, auth_headers, did, ("a", None), ("b", None), ("c", None)).json()
+    assert resp["failed"] == [] and len(resp["added"]) == 3
+    a, b, c = resp["added"]
+    assert a["current_price"] == "42.50" and a["title"] == "Alpha"
+    assert a["last_scraped_at"] is not None and a["in_stock"] is True
+    assert b["current_price"] is None and c["current_price"] is None
+    assert resp["product_ids"]["a"] == a["id"]
+    assert len(probe_calls(mock_http)) == 1  # only the first item was fetched
+    assert db_session.scalar(select(func.count()).select_from(PriceSnapshot)) == 1
+    retailer = db_session.scalar(select(Retailer).where(Retailer.domain == "shop.example"))
+    assert retailer.scraper_key == "generic"
+
+
+def test_probe_success_keeps_the_scraper_key_that_ran(client, auth_headers, mock_http, db_session):
+    robots(mock_http)
+    page(mock_http, f"{SHOP}/products/a", shopify_home())  # looks like Shopify
+    page(mock_http, f"{SHOP}/products/a.js", json.dumps(js_body()), "text/javascript")
+    did = seeded_record(client, db_session, *unpriced("a", "b"))
+    resp = add(client, auth_headers, did, ("a", None), ("b", None)).json()
+    assert resp["failed"] == [] and resp["added"][0]["current_price"] == "9.00"
+    retailer = db_session.scalar(select(Retailer).where(Retailer.domain == "shop.example"))
+    assert retailer.scraper_key == "shopify"
+
+
+def js_body():
+    return {
+        "title": "Sock",
+        "handle": "a",
+        "variants": [{"id": 1, "price": 900, "available": True}],
+    }
+
+
+def test_probe_structural_failure_fails_every_unpriced_item(
+    client, auth_headers, mock_http, db_session
+):
+    robots(mock_http)
+    robots(mock_http, OTHER)
+    page(mock_http, f"{SHOP}/products/a", "<html>nothing here</html>")
+    did = seeded_record(
+        client,
+        db_session,
+        *unpriced("a", "b", "c"),
+        ("p", f"{SHOP}/products/p", Decimal("5.00")),
+    )
+    resp = add(client, auth_headers, did, ("a", None), ("b", None), ("c", None), ("p", None)).json()
+    assert [(f["key"], f["code"]) for f in resp["failed"]] == [
+        ("a", UNREADABLE),
+        ("b", UNREADABLE),
+        ("c", UNREADABLE),
+    ]
+    assert "can't read prices" in resp["failed"][0]["message"]
+    assert [p["title"] for p in resp["added"]] == ["P"]  # the priced item is unaffected
+    assert db_session.scalar(select(func.count()).select_from(Product)) == 1
+    assert db_session.scalar(select(func.count()).select_from(Watch)) == 1
+    assert len(probe_calls(mock_http)) == 1
+
+
+def test_probe_structural_failure_creates_no_retailer(client, auth_headers, mock_http, db_session):
+    robots(mock_http)
+    page(mock_http, f"{SHOP}/products/a", "x", status=404)
+    did = seeded_record(client, db_session, *unpriced("a", "b"))
+    resp = add(client, auth_headers, did, ("a", None), ("b", None)).json()
+    assert {f["code"] for f in resp["failed"]} == {UNREADABLE} and resp["added"] == []
+    assert db_session.scalar(select(func.count()).select_from(Retailer)) == 0
+    assert db_session.scalar(select(func.count()).select_from(Product)) == 0
+
+
+def test_probe_transient_failure_creates_everything_unpriced(
+    client, auth_headers, mock_http, db_session
+):
+    robots(mock_http)
+    page(mock_http, f"{SHOP}/products/a", "oops", status=500)
+    did = seeded_record(client, db_session, *unpriced("a", "b"))
+    resp = add(client, auth_headers, did, ("a", None), ("b", None)).json()
+    assert resp["failed"] == [] and len(resp["added"]) == 2
+    assert all(p["current_price"] is None for p in resp["added"])
+    assert not [c for c in probe_calls(mock_http) if c.request.url.endswith("/b")]
+
+
+def test_probe_blocked_marks_the_known_retailer_and_adds_unpriced(
+    client, auth_headers, mock_http, db_session
+):
+    retailer = Retailer(
+        name="Shop", domain="shop.example", scraper_key="generic", active=True, rate_limit_seconds=1
+    )
+    db_session.add(retailer)
+    db_session.commit()
+    robots(mock_http)
+    page(mock_http, f"{SHOP}/products/a", "captcha", status=403)
+    did = seeded_record(client, db_session, *unpriced("a", "b"))
+    resp = add(client, auth_headers, did, ("a", None), ("b", None)).json()
+    assert resp["failed"] == [] and len(resp["added"]) == 2
+    db_session.refresh(retailer)
+    assert retailer.blocked_until is not None
+
+
+def test_probe_variant_required_fails_that_item_only(client, auth_headers, mock_http, db_session):
+    robots(mock_http)
+    page(mock_http, f"{SHOP}/products/a", shopify_home())
+    body = js_body()
+    body["variants"] = [{"id": 1, "price": 900}, {"id": 2, "price": 1900}]
+    page(mock_http, f"{SHOP}/products/a.js", json.dumps(body), "text/javascript")
+    did = seeded_record(client, db_session, *unpriced("a", "b"))
+    resp = add(client, auth_headers, did, ("a", None), ("b", None)).json()
+    assert [(f["key"], f["code"]) for f in resp["failed"]] == [("a", "variant_required")]
+    assert len(resp["added"]) == 1 and resp["added"][0]["current_price"] is None
+
+
+def test_probe_foreign_currency_fails_that_item_only(client, auth_headers, mock_http, db_session):
+    robots(mock_http)
+    page(mock_http, f"{SHOP}/products/a", product_page("Alpha", "10.00", "EUR"))
+    did = seeded_record(client, db_session, *unpriced("a", "b"))
+    resp = add(client, auth_headers, did, ("a", None), ("b", None)).json()
+    assert [(f["key"], f["code"]) for f in resp["failed"]] == [("a", "unsupported_currency")]
+    assert len(resp["added"]) == 1
+
+
+def test_verified_store_is_not_probed(client, auth_headers, mock_http, db_session):
+    retailer = Retailer(
+        name="Shop", domain="shop.example", scraper_key="generic", active=True, rate_limit_seconds=1
+    )
+    db_session.add(retailer)
+    db_session.flush()
+    db_session.add(
+        Product(
+            retailer_id=retailer.id,
+            url=f"{SHOP}/products/seen",
+            title="Seen",
+            currency="USD",
+            current_price=Decimal("1.00"),
+            last_scraped_at=datetime.now(UTC),
+            scrape_status="ok",
+            next_scrape_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+    )
+    db_session.commit()
+    did = seeded_record(client, db_session, *unpriced("a", "b"))
+    resp = add(client, auth_headers, did, ("a", None), ("b", None)).json()
+    assert resp["failed"] == [] and len(resp["added"]) == 2
+    assert len(mock_http.calls) == 0
+
+
+def test_known_but_never_scraped_store_is_probed(client, auth_headers, mock_http, db_session):
+    retailer = Retailer(
+        name="Shop", domain="shop.example", scraper_key="generic", active=True, rate_limit_seconds=1
+    )
+    db_session.add(retailer)
+    db_session.commit()
+    robots(mock_http)
+    page(mock_http, f"{SHOP}/products/a", "<html></html>")
+    did = seeded_record(client, db_session, *unpriced("a", "b"))
+    resp = add(client, auth_headers, did, ("a", None), ("b", None)).json()
+    assert {f["code"] for f in resp["failed"]} == {UNREADABLE}
+
+
+def test_each_unverified_domain_is_probed_once(client, auth_headers, mock_http, db_session):
+    robots(mock_http)
+    robots(mock_http, OTHER)
+    page(mock_http, f"{SHOP}/products/a", product_page("Alpha"))
+    page(mock_http, f"{OTHER}/products/x", product_page("Ex"))
+    did = seeded_record(
+        client,
+        db_session,
+        *unpriced("a", "b"),
+        *unpriced("x", "y", host=OTHER),
+    )
+    keys = [(k, None) for k in ("a", "b", "x", "y")]
+    resp = add(client, auth_headers, did, *keys).json()
+    assert resp["failed"] == [] and len(resp["added"]) == 4
+    assert len(probe_calls(mock_http)) == 1 and len(probe_calls(mock_http, OTHER)) == 1
+    prices = [p["current_price"] for p in resp["added"]]
+    assert prices == ["19.99", None, "19.99", None]

@@ -67,7 +67,9 @@ export function ProductHeader({
             <TooltipContent>{formatDateTime(product.last_scraped_at)}</TooltipContent>
           </Tooltip>
         ) : (
-          <span className="text-sm text-muted-foreground">Not checked yet</span>
+          <span className="text-sm text-muted-foreground">
+            {product.current_price === null ? "Checking price…" : "Not checked yet"}
+          </span>
         )}
         <NextUpdateCountdown nextScrapeAt={product.next_scrape_at} className="ml-auto" />
       </div>
