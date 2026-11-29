@@ -6,6 +6,8 @@ const SIZES = {
   sm: "h-10 w-10",
   md: "h-14 w-14",
   lg: "h-16 w-16 md:h-24 md:w-24",
+  /** Fills a sized parent (e.g. an aspect-square box). */
+  fill: "h-full w-full",
 } as const;
 
 interface Props {

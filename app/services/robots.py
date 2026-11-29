@@ -57,6 +57,18 @@ class RobotsCache:
             crawl_delay=float(delay) if delay is not None else None,
         )
 
+    def sitemaps(
+        self, url: str, *, domain: str | None = None, rate_limit_seconds: float = 0.0
+    ) -> list[str]:
+        """The `Sitemap:` URLs declared in the origin's robots.txt (empty if none)."""
+        parts = urlsplit(url)
+        origin = f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+        parser = self._lookup(origin)
+        if parser is None:
+            limiter_domain = domain or (parts.hostname or "").removeprefix("www.")
+            parser = self._load(origin, limiter_domain, rate_limit_seconds)
+        return list(parser.sitemaps)
+
     def _lookup(self, origin: str) -> Protego | None:
         with self._lock:
             entry = self._entries.get(origin)

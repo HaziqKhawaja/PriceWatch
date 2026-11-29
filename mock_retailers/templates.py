@@ -157,6 +157,64 @@ def render_gammagoods(item_id: int, tick: int, image_base: str = "") -> str:
     return _page("gammagoods", item.title, "", body)
 
 
+def _ld_script(data: dict) -> str:
+    # Escape "<" so a title can never terminate the script element.
+    payload = json.dumps(data, indent=1).replace("<", "\\u003c")
+    return f'<script type="application/ld+json">\n{payload}\n</script>'
+
+
+def render_catalog(store_key: str, tick: int, origin: str) -> str:
+    """A listing page for discovery. shopalpha publishes full Products in a JSON-LD ItemList;
+    betamart lists only URLs (discovery then scrapes each product page)."""
+    elements = []
+    for position, item_id in enumerate(ITEM_IDS, start=1):
+        url = f"{origin}/items/{item_id}"
+        if store_key == "shopalpha":
+            item = CATALOG[store_key][item_id]
+            price, in_stock = quote(store_key, item_id, tick)
+            product = {
+                "@type": "Product",
+                "name": item.title,
+                "url": url,
+                "image": f"{origin}/images/{item_id}.png",
+                "offers": {
+                    "@type": "Offer",
+                    "price": f"{price:.2f}",
+                    "priceCurrency": currency_of(store_key, item_id),
+                    "availability": "https://schema.org/"
+                    + ("InStock" if in_stock else "OutOfStock"),
+                },
+            }
+            elements.append({"@type": "ListItem", "position": position, "item": product})
+        else:
+            elements.append({"@type": "ListItem", "position": position, "url": url})
+    ld = {"@context": "https://schema.org", "@type": "ItemList", "itemListElement": elements}
+    links = "".join(
+        f'<li><a href="/items/{i}">{escape(CATALOG[store_key][i].title)}</a></li>' for i in ITEM_IDS
+    )
+    body = f"<main><h1>Catalog</h1><ul>{links}</ul></main>"
+    return _page(store_key, "Catalog", _ld_script(ld), body)
+
+
+def render_gammagoods_home() -> str:
+    """A plain homepage with no structured data (discovery falls back to the sitemap)."""
+    links = "".join(
+        f'<li><a href="/items/{i}">{escape(CATALOG["gammagoods"][i].title)}</a></li>'
+        for i in ITEM_IDS
+    )
+    body = f"<main><h1>GammaGoods</h1><p>Welcome. Browse our range.</p><ul>{links}</ul></main>"
+    return _page("gammagoods", "Home", "", body)
+
+
+def render_gammagoods_sitemap(origin: str) -> str:
+    urls = [f"{origin}/about"] + [f"{origin}/items/{i}" for i in ITEM_IDS]
+    entries = "".join(f"<url><loc>{escape(u)}</loc></url>" for u in urls)
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{entries}</urlset>'
+    )
+
+
 RENDERERS = {
     "shopalpha": render_shopalpha,
     "betamart": render_betamart,

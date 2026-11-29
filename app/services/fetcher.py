@@ -206,7 +206,11 @@ def _classify(
         raise FetchError("fetch_failed", f"HTTP {status} fetching {url}")
     ctype = response.headers.get("content-type")
     # Shopify serves its JSON product endpoint (/products/<handle>.js) as text/javascript.
-    accepted = ("html",) if expect == "html" else ("json", "javascript")
+    accepted = {
+        "html": ("html",),
+        "json": ("json", "javascript"),
+        "xml": ("xml", "text/plain"),  # sitemaps
+    }[expect]
     if ctype is not None and not any(kind in ctype.lower() for kind in accepted):
         raise FetchError("fetch_failed", f"Unexpected content type {ctype!r} fetching {url}")
     return FetchResponse(url=url, status=status, headers=response.headers, text=text)
@@ -261,7 +265,7 @@ def fetch(
     *,
     domain: str,
     rate_limit_seconds: float,
-    expect: Literal["html", "json"] = "html",
+    expect: Literal["html", "json", "xml"] = "html",
     check_robots: bool = True,
 ) -> FetchResponse:
     """Fetch a page politely. Redirects are followed manually (max 5) and every hop is

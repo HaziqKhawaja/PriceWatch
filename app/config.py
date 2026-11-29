@@ -39,10 +39,15 @@ class Settings(BaseSettings):
     )
     SCRAPER_MAX_BYTES: int = 5 * 1024 * 1024
     # Comma-separated hostnames exempt from the scraper's private-address block
-    # (compose sets the three .mock aliases). Empty = no exemptions.
+    # (compose sets the four .mock aliases). Empty = no exemptions.
     SCRAPER_ALLOWED_HOSTS: str = ""
     # Largest image body the /images proxy will fetch and relay (SPEC 19.6).
     IMAGE_PROXY_MAX_BYTES: int = 5 * 1024 * 1024
+    # Website product discovery (SPEC 19.7).
+    DISCOVERY_BUDGET_SECONDS: int = 20
+    DISCOVERY_MAX_ITEMS: int = 60
+    DISCOVERY_CACHE_MINUTES: int = 15
+    DISCOVERY_RATE_LIMIT_PER_HOUR: int = 10
     ROBOTS_CACHE_HOURS: int = 24
     BLOCK_COOLDOWN_DAYS: int = 7
     # Enables the Best Buy Products API strategy; empty = Best Buy URLs are rejected.

@@ -7,7 +7,7 @@ services:
     env_file: .env
     environment:
       TEST_DATABASE_URL: postgresql+psycopg://pricewatch:pricewatch@db-test:5432/pricewatch_test
-      SCRAPER_ALLOWED_HOSTS: shopalpha.mock,betamart.mock,gammagoods.mock
+      SCRAPER_ALLOWED_HOSTS: shopalpha.mock,betamart.mock,gammagoods.mock,deltashop.mock
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
       SMTP_SECURITY: none
@@ -67,7 +67,7 @@ services:
     ports: ["8080:8080"]
     networks:
       default:
-        aliases: [shopalpha.mock, betamart.mock, gammagoods.mock]
+        aliases: [shopalpha.mock, betamart.mock, gammagoods.mock, deltashop.mock]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8080/health')"]
       interval: 5s

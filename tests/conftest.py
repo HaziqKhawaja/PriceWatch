@@ -86,6 +86,17 @@ def _auth_limits_isolation() -> Iterator[None]:
         limiter.clear()
 
 
+@pytest.fixture(autouse=True)
+def _discovery_isolation() -> Iterator[None]:
+    from app.services import discovery
+
+    discovery.discovery_cache.clear()
+    discovery.discovery_hits.clear()
+    yield
+    discovery.discovery_cache.clear()
+    discovery.discovery_hits.clear()
+
+
 ALEMBIC_INI = Path(__file__).resolve().parent.parent / "alembic.ini"
 
 

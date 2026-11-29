@@ -1342,6 +1342,109 @@
         }
       }
     },
+    "/api/v1/discover": {
+      "post": {
+        "tags": [
+          "discovery"
+        ],
+        "summary": "Discover",
+        "operationId": "discover_api_v1_discover_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoverRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/discover/{discovery_id}/add": {
+      "post": {
+        "tags": [
+          "discovery"
+        ],
+        "summary": "Add Discovered",
+        "operationId": "add_discovered_api_v1_discover__discovery_id__add_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "discovery_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Discovery Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoveryAddRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryAddResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -1417,6 +1520,338 @@
           "password"
         ],
         "title": "Body_login_api_v1_auth_login_post"
+      },
+      "DiscoverRequest": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "DiscoverRequest"
+      },
+      "DiscoveredItem": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "price_max": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Max"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "CAD"
+            ],
+            "title": "Currency"
+          },
+          "in_stock": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Stock"
+          },
+          "variants": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiscoveredVariant"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variants"
+          },
+          "watching": {
+            "type": "boolean",
+            "title": "Watching"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "url",
+          "title",
+          "image_url",
+          "price",
+          "price_max",
+          "currency",
+          "in_stock",
+          "variants",
+          "watching",
+          "product_id"
+        ],
+        "title": "DiscoveredItem"
+      },
+      "DiscoveredVariant": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price"
+          },
+          "in_stock": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Stock"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "price",
+          "in_stock"
+        ],
+        "title": "DiscoveredVariant"
+      },
+      "DiscoveryAddFailure": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "code",
+          "message"
+        ],
+        "title": "DiscoveryAddFailure"
+      },
+      "DiscoveryAddItem": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Key"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "DiscoveryAddItem"
+      },
+      "DiscoveryAddRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryAddItem"
+            },
+            "type": "array",
+            "maxItems": 60,
+            "minItems": 1,
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "DiscoveryAddRequest"
+      },
+      "DiscoveryAddResult": {
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/ProductWithWatch"
+            },
+            "type": "array",
+            "title": "Added"
+          },
+          "already_watching": {
+            "items": {
+              "$ref": "#/components/schemas/ProductWithWatch"
+            },
+            "type": "array",
+            "title": "Already Watching"
+          },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryAddFailure"
+            },
+            "type": "array",
+            "title": "Failed"
+          },
+          "product_ids": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Product Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "added",
+          "already_watching",
+          "failed",
+          "product_ids"
+        ],
+        "title": "DiscoveryAddResult"
+      },
+      "DiscoveryRead": {
+        "properties": {
+          "discovery_id": {
+            "type": "string",
+            "title": "Discovery Id"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "domain": {
+            "type": "string",
+            "title": "Domain"
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "shopify",
+                  "structured_data",
+                  "sitemap"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy"
+          },
+          "total_found": {
+            "type": "integer",
+            "title": "Total Found"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "discovery_id",
+          "source_url",
+          "domain",
+          "strategy",
+          "total_found",
+          "truncated",
+          "expires_at",
+          "items"
+        ],
+        "title": "DiscoveryRead"
       },
       "HTTPValidationError": {
         "properties": {

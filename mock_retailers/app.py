@@ -1,4 +1,5 @@
-"""Mock retailers: three stores with distinct markup, selected by Host header."""
+"""Mock retailers: three stores with distinct markup plus a Shopify-shaped fourth
+(deltashop.mock), selected by Host header."""
 
 import os
 import time
@@ -6,14 +7,24 @@ import time
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
+from mock_retailers import deltashop
 from mock_retailers.catalog import CATALOG
-from mock_retailers.templates import NOT_FOUND_HTML, RENDERERS, product_png
+from mock_retailers.templates import (
+    NOT_FOUND_HTML,
+    RENDERERS,
+    product_png,
+    render_catalog,
+    render_gammagoods_home,
+    render_gammagoods_sitemap,
+)
 
 app = FastAPI(title="mock-retailers")
 
 PORT = 8080
 ROBOTS_TXT = "User-agent: *\nDisallow: /private/\n"
 HOSTS = {f"{key}.mock": key for key in CATALOG}
+DELTA_HOST = "deltashop.mock"
+SHOPIFY_LIMIT = 250
 
 
 def _tick(override: int | None) -> int:
@@ -23,9 +34,16 @@ def _tick(override: int | None) -> int:
     return int(time.time() // seconds)
 
 
+def _host(request: Request) -> str:
+    return request.headers.get("host", "").rsplit(":", 1)[0].lower()
+
+
 def _store_from_host(request: Request) -> str | None:
-    host = request.headers.get("host", "").rsplit(":", 1)[0].lower()
-    return HOSTS.get(host)
+    return HOSTS.get(_host(request))
+
+
+def _is_delta(request: Request) -> bool:
+    return _host(request) == DELTA_HOST
 
 
 def _not_found() -> HTMLResponse:
@@ -43,6 +61,15 @@ def _render(
 def _origin(request: Request) -> str:
     """Absolute origin the client used, so image URLs are fetchable from other containers."""
     return f"{request.url.scheme}://{request.headers.get('host', request.url.netloc)}"
+
+
+def _delta_image(name: str) -> Response:
+    item_id = name.removesuffix(".png")
+    if not item_id.isdigit() or int(item_id) not in {
+        p.item_id for p in deltashop.PRODUCTS.values()
+    }:
+        return _not_found()
+    return Response(product_png(DELTA_HOST, int(item_id)), media_type="image/png")
 
 
 def _image(store: str | None, name: str) -> Response:
@@ -73,8 +100,70 @@ def health() -> dict[str, str]:
 
 
 @app.get("/robots.txt", response_class=PlainTextResponse)
-def robots() -> PlainTextResponse:
+def robots(request: Request) -> PlainTextResponse:
+    if _store_from_host(request) == "gammagoods":  # the sitemap-only store advertises it
+        return PlainTextResponse(f"{ROBOTS_TXT}Sitemap: {_origin(request)}/sitemap.xml\n")
     return PlainTextResponse(ROBOTS_TXT)
+
+
+@app.get("/", response_class=HTMLResponse)
+def home(request: Request) -> HTMLResponse:
+    if _is_delta(request):
+        return HTMLResponse(deltashop.storefront_html())
+    if _store_from_host(request) == "gammagoods":
+        return HTMLResponse(render_gammagoods_home())
+    return _not_found()
+
+
+@app.get("/catalog", response_class=HTMLResponse)
+def catalog(request: Request, tick: int | None = None) -> HTMLResponse:
+    store = _store_from_host(request)
+    if store not in ("shopalpha", "betamart"):
+        return _not_found()
+    return HTMLResponse(render_catalog(store, _tick(tick), _origin(request)))
+
+
+@app.get("/sitemap.xml")
+def sitemap(request: Request) -> Response:
+    if _store_from_host(request) != "gammagoods":
+        return _not_found()
+    return Response(render_gammagoods_sitemap(_origin(request)), media_type="application/xml")
+
+
+@app.get("/products.json")
+def delta_products(request: Request, limit: int = SHOPIFY_LIMIT) -> JSONResponse:
+    if not _is_delta(request):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    body = deltashop.products_json(deltashop.COLLECTIONS["all"], _origin(request), limit)
+    return JSONResponse(body)
+
+
+@app.get("/collections/{handle}", response_class=HTMLResponse)
+def delta_collection(handle: str, request: Request) -> HTMLResponse:
+    if not _is_delta(request) or handle not in deltashop.COLLECTIONS:
+        return _not_found()
+    return HTMLResponse(deltashop.collection_html(handle, deltashop.COLLECTIONS[handle]))
+
+
+@app.get("/collections/{handle}/products.json")
+def delta_collection_products(
+    handle: str, request: Request, limit: int = SHOPIFY_LIMIT
+) -> JSONResponse:
+    if not _is_delta(request) or handle not in deltashop.COLLECTIONS:
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    body = deltashop.products_json(deltashop.COLLECTIONS[handle], _origin(request), limit)
+    return JSONResponse(body)
+
+
+@app.get("/products/{handle}")
+def delta_product(handle: str, request: Request) -> Response:
+    as_js = handle.endswith(".js")
+    product = deltashop.PRODUCTS.get(handle.removesuffix(".js"))
+    if not _is_delta(request) or product is None:
+        return _not_found()
+    if as_js:
+        return JSONResponse(deltashop.product_js(product, _origin(request)))
+    return HTMLResponse(deltashop.product_html(product))
 
 
 @app.get("/items")
@@ -102,6 +191,8 @@ def store_item(
 
 @app.get("/images/{name}")
 def image(name: str, request: Request) -> Response:
+    if _is_delta(request):
+        return _delta_image(name)
     return _image(_store_from_host(request), name)
 
 

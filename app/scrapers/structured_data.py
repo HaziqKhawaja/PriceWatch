@@ -13,7 +13,7 @@ IN_STOCK = frozenset({"InStock", "LimitedAvailability", "OnlineOnly"})
 ID_FIELDS = ("sku", "gtin13", "gtin12", "gtin8", "gtin", "productID")
 
 
-def _type_names(node: Any) -> list[str]:
+def type_names(node: Any) -> list[str]:
     raw = node.get("@type") if isinstance(node, dict) else None
     values = raw if isinstance(raw, list) else [raw]
     return [v.rstrip("/").rsplit("/", 1)[-1] for v in values if isinstance(v, str)]
@@ -24,20 +24,46 @@ def _collect_json_ld(data: Any, out: list[dict]) -> None:
         for item in data:
             _collect_json_ld(item, out)
     elif isinstance(data, dict):
-        if "Product" in _type_names(data):
+        if "Product" in type_names(data):
             out.append(data)
         elif isinstance(data.get("@graph"), list):
             _collect_json_ld(data["@graph"], out)
 
 
-def json_ld_products(soup: BeautifulSoup) -> list[dict]:
-    found: list[dict] = []
+def _json_ld_blocks(soup: BeautifulSoup) -> list[Any]:
+    blocks: list[Any] = []
     for script in soup.find_all("script", type="application/ld+json"):
         try:
-            data = json.loads(script.string or script.get_text())
+            blocks.append(json.loads(script.string or script.get_text()))
         except ValueError:
             continue
+    return blocks
+
+
+def json_ld_products(soup: BeautifulSoup) -> list[dict]:
+    found: list[dict] = []
+    for data in _json_ld_blocks(soup):
         _collect_json_ld(data, found)
+    return found
+
+
+def _collect_nested(data: Any, type_name: str, out: list[dict]) -> None:
+    if isinstance(data, list):
+        for item in data:
+            _collect_nested(item, type_name, out)
+    elif isinstance(data, dict):
+        if type_name in type_names(data):
+            out.append(data)
+        else:
+            for value in data.values():
+                _collect_nested(value, type_name, out)
+
+
+def json_ld_item_lists(soup: BeautifulSoup) -> list[dict]:
+    """Every JSON-LD ItemList, wherever it is nested (@graph, CollectionPage.mainEntity, ...)."""
+    found: list[dict] = []
+    for data in _json_ld_blocks(soup):
+        _collect_nested(data, "ItemList", found)
     return found
 
 
@@ -50,7 +76,7 @@ def _itemtype_name(tag: Tag) -> str:
     return text.strip().rstrip("/").rsplit("/", 1)[-1] if "schema.org" in text else ""
 
 
-def _item_value(tag: Tag) -> str:
+def item_value(tag: Tag) -> str:
     content = tag.get("content")
     if content is not None:
         return str(content).strip()
@@ -78,7 +104,7 @@ def _scope_props(scope: Tag) -> list[Tag]:
 def _scope_to_dict(scope: Tag) -> dict:
     node: dict[str, Any] = {"@type": _itemtype_name(scope)}
     for prop in _scope_props(scope):
-        value: Any = _scope_to_dict(prop) if prop.has_attr("itemscope") else _item_value(prop)
+        value: Any = _scope_to_dict(prop) if prop.has_attr("itemscope") else item_value(prop)
         for name in str(prop.get("itemprop") or "").split():
             if name == "offers":
                 node.setdefault("offers", []).append(value)
@@ -87,7 +113,7 @@ def _scope_to_dict(scope: Tag) -> dict:
     return node
 
 
-def _microdata_products(soup: BeautifulSoup) -> list[dict]:
+def microdata_products(soup: BeautifulSoup) -> list[dict]:
     return [
         _scope_to_dict(tag)
         for tag in soup.find_all(attrs={"itemscope": True, "itemtype": True})
@@ -131,13 +157,13 @@ def _availability(offers: list[dict]) -> bool | None:
     return any(known)
 
 
-def _image_candidate(value: Any) -> str | None:
+def image_candidate(value: Any) -> str | None:
     if isinstance(value, str):
         return value.strip() or None
     if isinstance(value, list):
-        return next((c for c in map(_image_candidate, value) if c), None)
+        return next((c for c in map(image_candidate, value) if c), None)
     if isinstance(value, dict):
-        return _image_candidate(value.get("url")) or _image_candidate(value.get("contentUrl"))
+        return image_candidate(value.get("url")) or image_candidate(value.get("contentUrl"))
     return None
 
 
@@ -147,13 +173,13 @@ def og_image(soup: BeautifulSoup) -> str | None:
     return str(content).strip() or None if content else None
 
 
-def _result_from_product(product: dict) -> ScrapeResult:
+def result_from_product(product: dict) -> ScrapeResult:
     raw_offers = product.get("offers")
     offers = raw_offers if isinstance(raw_offers, list) else [raw_offers]
     offers = [o for o in offers if o is not None]
     if not offers or not all(isinstance(o, dict) for o in offers):
         raise ParseError("Product has no usable offers", code="no_price")
-    if any("AggregateOffer" in _type_names(o) for o in offers):
+    if any("AggregateOffer" in type_names(o) for o in offers):
         raise ParseError("Product has a price range", code="ambiguous_price")
 
     parsed = [_offer_price(o) for o in offers]
@@ -178,7 +204,7 @@ def _result_from_product(product: dict) -> ScrapeResult:
         title=title.strip(),
         external_id=external_id or None,
         currency=currency,
-        image_url=_image_candidate(product.get("image")),
+        image_url=image_candidate(product.get("image")),
     )
 
 
@@ -189,7 +215,7 @@ def extract_product(html_or_soup: str | BeautifulSoup) -> ScrapeResult:
         if isinstance(html_or_soup, BeautifulSoup)
         else BeautifulSoup(html_or_soup, "html.parser")
     )
-    nodes = json_ld_products(soup) + _microdata_products(soup)
+    nodes = json_ld_products(soup) + microdata_products(soup)
     if not nodes:
         raise ParseError("No Product structured data found", code="no_product_data")
 
@@ -197,7 +223,7 @@ def extract_product(html_or_soup: str | BeautifulSoup) -> ScrapeResult:
     errors: list[tuple[ParseError, str | None]] = []
     for node in nodes:
         try:
-            results.append(_result_from_product(node))
+            results.append(result_from_product(node))
         except ParseError as exc:
             name = node.get("name")
             errors.append((exc, name.strip() if isinstance(name, str) else None))

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
 import { useForm } from "react-hook-form";
@@ -18,12 +18,26 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import { BrowseWebsiteTab } from "./discovery/BrowseWebsiteTab";
 
 export const INVALID_URL_MESSAGE =
   "Enter a full product URL starting with http:// or https://";
 export const UNKNOWN_STOCK_NOTE =
   "Price tracked. This store doesn't publish stock data, so restock alerts aren't available.";
 export const SCRAPE_FAILED_MESSAGE = "Couldn't fetch that product right now.";
+
+type TabValue = "product" | "browse";
+const TAB_STORAGE_KEY = "add-product-tab";
+
+function readStoredTab(): TabValue {
+  try {
+    return sessionStorage.getItem(TAB_STORAGE_KEY) === "browse" ? "browse" : "product";
+  } catch {
+    return "product";
+  }
+}
 
 function isHttpUrl(value: string): boolean {
   try {
@@ -62,6 +76,20 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
     defaultValues: { url: "" },
   });
   const pending = addProduct.isPending;
+  const [tab, setTab] = useState<TabValue>(readStoredTab);
+  const [wide, setWide] = useState(false);
+  const [emptyBrowse, setEmptyBrowse] = useState(false);
+  const closeDialog = useCallback(() => onOpenChange(false), [onOpenChange]);
+  const changeTab = (next: string) => {
+    const value: TabValue = next === "browse" ? "browse" : "product";
+    setTab(value);
+    try {
+      sessionStorage.setItem(TAB_STORAGE_KEY, value);
+    } catch {
+      /* storage unavailable: the tab just isn't remembered */
+    }
+  };
+  const showWide = tab === "browse" && wide;
   const { reset: resetMutation } = addProduct;
 
   // Fresh state every time the dialog is (re)opened.
@@ -113,6 +141,7 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
+        className={cn(showWide && "flex h-[85vh] max-w-5xl flex-col")}
         onEscapeKeyDown={(e) => pending && e.preventDefault()}
         onPointerDownOutside={(e) => pending && e.preventDefault()}
         onInteractOutside={(e) => pending && e.preventDefault()}
@@ -124,51 +153,95 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
             price and start watching it.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
-          {showAlert && (
-            <Alert variant="destructive">
-              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-                <span>{alertMessage}</span>
-                {status === 502 && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={pending}
-                    onClick={() => void handleSubmit(onSubmit)()}
+        <Tabs
+          value={tab}
+          onValueChange={changeTab}
+          className={cn(showWide && "flex min-h-0 flex-1 flex-col")}
+        >
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger
+              value="product"
+              data-highlight={emptyBrowse || undefined}
+              className="data-[highlight]:ring-2 data-[highlight]:ring-primary"
+            >
+              Product URL
+            </TabsTrigger>
+            <TabsTrigger value="browse">Browse a website</TabsTrigger>
+          </TabsList>
+          <TabsContent
+            value="product"
+            className="mt-4"
+            aria-labelledby={undefined}
+            aria-label="Add a single product"
+          >
+            <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+              {showAlert && (
+                <Alert variant="destructive">
+                  <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                    <span>{alertMessage}</span>
+                    {status === 502 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={pending}
+                        onClick={() => void handleSubmit(onSubmit)()}
+                      >
+                        Try again
+                      </Button>
+                    )}
+                  </AlertDescription>
+                </Alert>
+              )}
+              <div className="space-y-2">
+                <Label htmlFor="product-url">Product URL</Label>
+                <Input
+                  id="product-url"
+                  type="url"
+                  autoFocus
+                  autoComplete="off"
+                  placeholder="https://shopalpha.mock/items/1001"
+                  disabled={pending}
+                  aria-invalid={urlError ? true : undefined}
+                  aria-describedby={urlError ? "product-url-error" : undefined}
+                  {...register("url")}
+                />
+                {urlError && (
+                  <p
+                    id="product-url-error"
+                    role="alert"
+                    className="text-sm text-destructive"
                   >
-                    Try again
-                  </Button>
+                    {urlError}
+                  </p>
                 )}
-              </AlertDescription>
-            </Alert>
-          )}
-          <div className="space-y-2">
-            <Label htmlFor="product-url">Product URL</Label>
-            <Input
-              id="product-url"
-              type="url"
-              autoFocus
-              autoComplete="off"
-              placeholder="https://shopalpha.mock/items/1001"
-              disabled={pending}
-              aria-invalid={urlError ? true : undefined}
-              aria-describedby={urlError ? "product-url-error" : undefined}
-              {...register("url")}
-            />
-            {urlError && (
-              <p id="product-url-error" role="alert" className="text-sm text-destructive">
-                {urlError}
-              </p>
+              </div>
+              <DialogFooter>
+                <Button type="submit" disabled={pending}>
+                  {pending && <Loader2 className="animate-spin" aria-hidden="true" />}
+                  {pending ? "Fetching product…" : "Add product"}
+                </Button>
+              </DialogFooter>
+            </form>
+          </TabsContent>
+          <TabsContent
+            value="browse"
+            forceMount
+            aria-labelledby={undefined}
+            aria-label="Browse a website"
+            className={cn(
+              "mt-4 data-[state=inactive]:hidden",
+              showWide && "flex min-h-0 flex-1 flex-col",
             )}
-          </div>
-          <DialogFooter>
-            <Button type="submit" disabled={pending}>
-              {pending && <Loader2 className="animate-spin" aria-hidden="true" />}
-              {pending ? "Fetching product…" : "Add product"}
-            </Button>
-          </DialogFooter>
-        </form>
+          >
+            <BrowseWebsiteTab
+              onClose={closeDialog}
+              onWideChange={setWide}
+              onEmptyChange={setEmptyBrowse}
+              onUseProductTab={() => changeTab("product")}
+            />
+          </TabsContent>
+        </Tabs>
       </DialogContent>
     </Dialog>
   );

@@ -155,6 +155,13 @@ def _check_retailer_usable(retailer: Retailer) -> None:
         )
 
 
+def mark_blocked(db: Session, retailer: Retailer, exc: FetchError) -> None:
+    """Put the whole retailer in cooldown after a blocked response (spec 16.3.1)."""
+    retailer.blocked_until = datetime.now(UTC) + timedelta(days=get_settings().BLOCK_COOLDOWN_DAYS)
+    retailer.block_reason = exc.block_reason or str(exc)
+    db.commit()
+
+
 def _scrape_known(db: Session, retailer: Retailer, url: str) -> ScrapeResult:
     scraper = get_scraper_by_key(retailer.scraper_key)
     if scraper is None:
@@ -168,11 +175,7 @@ def _scrape_known(db: Session, retailer: Retailer, url: str) -> ScrapeResult:
         )
     except (FetchError, ParseError, UnsupportedURLError) as exc:
         if isinstance(exc, FetchError) and exc.code == "blocked":
-            retailer.blocked_until = datetime.now(UTC) + timedelta(
-                days=get_settings().BLOCK_COOLDOWN_DAYS
-            )
-            retailer.block_reason = exc.block_reason or str(exc)
-            db.commit()
+            mark_blocked(db, retailer, exc)
         raise map_scrape_error(exc) from exc
 
 
@@ -197,6 +200,58 @@ def _scrape_new(db: Session, url: str, domain: str) -> _Scraped:
     return _Scraped(detection.result, retailer)
 
 
+def create_product(
+    db: Session,
+    *,
+    normalized: str,
+    domain: str,
+    retailer: Retailer,
+    result: ScrapeResult,
+    scraped_at: datetime,
+) -> tuple[Product, bool]:
+    """Insert a product with its first snapshot (taken at `scraped_at`). If a concurrent
+    request inserted the same URL, or created this new domain's retailer first, the winner's
+    rows are reused. Returns (product, created)."""
+
+    def new_product(retailer: Retailer) -> Product:
+        product = Product(
+            # A not-yet-persisted retailer (new domain) is saved with the product.
+            **({"retailer": retailer} if retailer.id is None else {"retailer_id": retailer.id}),
+            url=normalized,
+            title=result.title,
+            currency=resolve_currency(result.currency, normalized),
+            external_id=result.external_id,
+            current_price=result.price,
+            in_stock=result.in_stock,
+            image_url=result.image_url,
+            last_scraped_at=scraped_at,
+            scrape_status="ok",
+            next_scrape_at=next_scrape_time(
+                scraped_at, timedelta(minutes=get_settings().SCRAPE_INTERVAL_MINUTES)
+            ),
+        )
+        product.snapshots.append(
+            PriceSnapshot(price=result.price, in_stock=result.in_stock, scraped_at=scraped_at)
+        )
+        return product
+
+    try:
+        with db.begin_nested():
+            product = new_product(retailer)
+            db.add(product)
+    except IntegrityError:
+        product = db.scalar(select(Product).where(Product.url == normalized))
+        if product is not None:
+            return product, False
+        winner = find_retailer(db, domain) if retailer.id is None else None
+        if winner is None:
+            raise
+        with db.begin_nested():
+            product = new_product(winner)
+            db.add(product)
+    return product, True
+
+
 def add_product_for_user(db: Session, user: User, url: str) -> tuple[Product, Watch, bool]:
     url = url.strip()
     _check_url(url)
@@ -213,47 +268,14 @@ def add_product_for_user(db: Session, user: User, url: str) -> tuple[Product, Wa
         else:
             scraped = _scrape_new(db, normalized, domain)
             result, retailer = scraped.result, scraped.retailer
-        now = datetime.now(UTC)
-
-        def new_product(retailer: Retailer) -> Product:
-            product = Product(
-                # A not-yet-persisted retailer (new domain) is saved with the product.
-                **({"retailer": retailer} if retailer.id is None else {"retailer_id": retailer.id}),
-                url=normalized,
-                title=result.title,
-                currency=resolve_currency(result.currency, normalized),
-                external_id=result.external_id,
-                current_price=result.price,
-                in_stock=result.in_stock,
-                image_url=result.image_url,
-                last_scraped_at=now,
-                scrape_status="ok",
-                next_scrape_at=next_scrape_time(
-                    now, timedelta(minutes=get_settings().SCRAPE_INTERVAL_MINUTES)
-                ),
-            )
-            product.snapshots.append(
-                PriceSnapshot(price=result.price, in_stock=result.in_stock, scraped_at=now)
-            )
-            return product
-
-        try:
-            with db.begin_nested():
-                product = new_product(retailer)
-                db.add(product)
-        except IntegrityError:
-            # A concurrent request inserted the same URL, or created this new domain's
-            # retailer first: reuse the winner's rows.
-            product = db.scalar(select(Product).where(Product.url == normalized))
-            if product is not None:
-                created = False
-            else:
-                winner = find_retailer(db, domain) if retailer.id is None else None
-                if winner is None:
-                    raise
-                with db.begin_nested():
-                    product = new_product(winner)
-                    db.add(product)
+        product, created = create_product(
+            db,
+            normalized=normalized,
+            domain=domain,
+            retailer=retailer,
+            result=result,
+            scraped_at=datetime.now(UTC),
+        )
 
     watch = db.scalar(select(Watch).where(Watch.user_id == user.id, Watch.product_id == product.id))
     if watch is None:

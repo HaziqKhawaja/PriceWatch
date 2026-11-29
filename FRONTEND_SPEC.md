@@ -418,7 +418,7 @@ FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"l
 
 #### 7.3.1 "Browse a website" tab (SPEC 19)
 
-The dialog gets two tabs at the top: **Product URL** (everything above, unchanged) and **Browse a website**. The last-used tab is remembered for the session.
+The dialog gets two tabs at the top: **Product URL** (everything above, unchanged) and **Browse a website**. The last-used tab is remembered for the session. The browse tab keeps its state (the grid and the selection) when the user switches tabs. Closing the dialog resets it.
 
 **Step 1: enter a page.** One field with the placeholder "Store name or URL, e.g. anker or https://anker.com/collections/chargers". On submit:
 - A bare domain (`anker.com`, `shop.anker.com/collections/x`) is normalized to `https://…`.
@@ -449,9 +449,13 @@ The dialog gets two tabs at the top: **Product URL** (everything above, unchange
 - **Scrollable body:** a CSS grid with `grid-cols-1 sm:grid-cols-2 lg:grid-cols-3` and `gap-4`. Never more than 3 per row.
 - **Sticky footer:** "N selected", plus a primary **Add N to watchlist** button (disabled at 0) and Cancel.
 
-**Card** (whole card toggles selection; keyboard: focusable, Space/Enter toggles; `role="checkbox"` + `aria-checked`):
+**Card.** Clicking anywhere on the card toggles selection, except clicks on its inner controls. The card itself has no role. Keyboard and screen-reader users use the card's real checkbox:
+- It's a native `<input type="checkbox">`, labelled by the product title.
+- It's disabled when the card can't be selected, with the reason ("Already on your watchlist" or "Choose an option first") linked through `aria-describedby`.
+- The inner controls (variant select, external link, watching link) are ordinary interactive elements.
+- An axe check covers the grid.
 - Square image area (`aspect-square`, `object-contain` on a muted background, lazy-loaded, placeholder icon on null/error).
-- A checkbox in the top-left corner of the image.
+- The checkbox, in the top-left corner of the image.
 - An external-link icon button in the top-right that opens `url` in a new tab (`rel="noopener noreferrer"`) and doesn't toggle selection.
 - Title, clamped to 2 lines, with the full title in the tooltip.
 - Price as a headline price (8.6). `price_max` shows a range ("$20.00–$35.00 CAD"). A null price shows "Price unavailable" in muted text.
@@ -463,7 +467,7 @@ The dialog gets two tabs at the top: **Product URL** (everything above, unchange
 
 | Outcome | Behavior |
 |---|---|
-| All added / already watching | Toast "Now watching N products", close the dialog, invalidate `["watches"]`, stay on the current page |
+| All added / already watching | Cards map to products through `product_ids`. Toast "Now watching N products", close the dialog, invalidate `["watches"]`, stay on the current page |
 | Some `failed` | Keep the dialog open. Added cards flip to "Watching". Failed cards stay selected with a red inline message (`message`). Toast "Added N, M couldn't be added" |
 | 404 (expired) | Inline banner "These results have expired." with a **Browse again** button that re-runs `/discover` for the same URL |
 | 422 | Inline banner with the server detail (it shouldn't happen from the UI) |

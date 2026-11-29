@@ -5,6 +5,7 @@ export class ApiRequestError extends Error implements ApiError {
   readonly status: number;
   readonly fieldErrors: Record<string, string>;
   readonly code?: string;
+  readonly retryAfter?: number;
 
   constructor(error: ApiError) {
     super(error.message);
@@ -12,6 +13,7 @@ export class ApiRequestError extends Error implements ApiError {
     this.status = error.status;
     this.fieldErrors = error.fieldErrors;
     this.code = error.code;
+    this.retryAfter = error.retryAfter;
   }
 }
 
@@ -33,7 +35,11 @@ export async function unwrap<T>(call: Promise<FetchResult<T>>): Promise<T> {
     throw new ApiRequestError(parseApiError(undefined, 0));
   }
   if (result.response.ok) return result.data as T;
-  throw new ApiRequestError(parseApiError(result.error, result.response.status));
+  const parsed = parseApiError(result.error, result.response.status);
+  const retryAfter = Number(result.response.headers.get("Retry-After"));
+  throw new ApiRequestError(
+    retryAfter > 0 && Number.isFinite(retryAfter) ? { ...parsed, retryAfter } : parsed,
+  );
 }
 
 declare module "@tanstack/react-query" {

@@ -10,6 +10,7 @@ PriceWatch is an e-commerce price and stock tracker built with FastAPI, SQLAlche
 - Pandas analytics: outlier filtering, daily resampling, 7/30-day moving averages, summary stats.
 - Alerts: price-below-target and restock notifications, stored in the DB and optionally delivered to a webhook or emailed (opt-in per watch, verified address only, over any SMTP provider).
 - Product images: scrapers capture each product's image (structured data, Shopify, `og:image`); the API only exposes a signed same-origin `/api/v1/images/<token>` path, served by an SSRF-guarded, size-capped, cached proxy.
+- Website discovery: paste a store's homepage, category or search page and PriceWatch lists the products it finds (Shopify `products.json`, then schema.org data on the page, then `sitemap.xml`), within a 20 s budget and at most 60 items. Pick some and they are watched in one request, seeded from the data already fetched (no per-product scrapes).
 - CSV export of raw or normalized price history.
 - JWT authentication with `user` and `admin` roles: bearer tokens for API clients, httpOnly cookie sessions with CSRF protection and sliding renewal for the web app.
 - Web frontend: React + TypeScript dashboard with a watchlist, price-history charts, watch editing, and an alerts inbox.
@@ -75,7 +76,7 @@ When you add a URL, the first matching strategy handles it:
 
 | Store | How | Notes |
 |-------|-----|-------|
-| Mock stores (`shopalpha`, `betamart`, `gammagoods`) | Per-store parsers | Development and tests only |
+| Mock stores (`shopalpha`, `betamart`, `gammagoods`) | Per-store parsers | Development and tests only. A fourth mock host, `deltashop.mock`, is Shopify-shaped and not seeded, so it exercises new-domain discovery |
 | Best Buy | Official Products API | Needs `BESTBUY_API_KEY`; otherwise rejected with `api_key_required` |
 | Amazon | None | Recognized but always rejected (`api_key_required`); Amazon pages are never scraped |
 | Walmart, Target | HTML (JSON-LD, embedded JSON) | Best effort; expect frequent `blocked` status |
@@ -111,6 +112,8 @@ Approval can take some time, and personal email domains have reportedly been ref
 | POST | `/api/v1/auth/login` | none | OAuth2 password form, returns bearer token |
 | GET | `/api/v1/auth/me` | user | Current user profile |
 | POST | `/api/v1/products` | user | Add product by URL (scrapes immediately, creates watch) |
+| POST | `/api/v1/discover` | user | List the products on a store page (`{"url": ...}`); results are cached for 15 minutes |
+| POST | `/api/v1/discover/{discovery_id}/add` | user | Watch selected discovered products (`{"items": [{"key", "variant_id"}]}`, 1-60) |
 | GET | `/api/v1/products` | user | List products (`retailer`, `in_stock` filters) |
 | GET | `/api/v1/products/{id}` | user | Product detail |
 | GET | `/api/v1/products/{id}/history` | user | Raw snapshots, newest first |
@@ -149,6 +152,10 @@ Loaded from the environment (and `.env`) by `app/config.py`. Defaults below are 
 | `SCRAPER_TIMEOUT_SECONDS` | `10` | HTTP timeout per scrape |
 | `SCRAPER_MAX_RETRIES` | `3` | Retries on network errors and 5xx |
 | `IMAGE_PROXY_MAX_BYTES` | `5242880` | Largest product image the `/api/v1/images/{token}` proxy will relay |
+| `DISCOVERY_BUDGET_SECONDS` | `20` | Time budget for one website discovery |
+| `DISCOVERY_MAX_ITEMS` | `60` | Most products one discovery returns, and one bulk add accepts |
+| `DISCOVERY_CACHE_MINUTES` | `15` | How long discovery results stay available for bulk add |
+| `DISCOVERY_RATE_LIMIT_PER_HOUR` | `10` | Discoveries per user per hour (cache hits don't count) |
 | `ADMIN_EMAIL` | unset | Admin seeded at startup (skipped if unset) |
 | `ADMIN_PASSWORD` | unset | Password for the seeded admin |
 | `LOG_LEVEL` | `INFO` | Log level |
@@ -287,5 +294,6 @@ From SPEC.md section 15:
 - Big retailers block bots; Amazon is unsupported without official API access, and Walmart and Target often end up `blocked`. That is the intended outcome of the polite policy.
 - Some stores publish no stock data; their products have unknown stock and no restock alerts.
 - JavaScript-rendered prices are unsupported.
+- Website discovery: gzipped sitemaps (`.gz`) are skipped; sitemap and URL-only listings are enriched one product page at a time at the store's rate limit (5 s for a new store), so only a few products fit in the 20 s budget ("Showing N of M"); Amazon and Best Buy can't be browsed; pages that render their grid with JavaScript and publish no structured data or sitemap return nothing. The result cache and rate limiter are in memory (one worker).
 - The scheduler is in-process, so multiple API replicas would run duplicate jobs.
 - Set a real `JWT_SECRET` and admin password outside local dev.

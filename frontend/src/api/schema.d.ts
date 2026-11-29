@@ -383,6 +383,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discover */
+        post: operations["discover_api_v1_discover_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discover/{discovery_id}/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Discovered */
+        post: operations["add_discovered_api_v1_discover__discovery_id__add_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -421,6 +455,106 @@ export interface components {
             client_id?: string | null;
             /** Client Secret */
             client_secret?: string | null;
+        };
+        /** DiscoverRequest */
+        DiscoverRequest: {
+            /** Url */
+            url: string;
+        };
+        /** DiscoveredItem */
+        DiscoveredItem: {
+            /** Key */
+            key: string;
+            /** Url */
+            url: string;
+            /** Title */
+            title: string;
+            /** Image Url */
+            image_url: string | null;
+            /** Price */
+            price: string | null;
+            /** Price Max */
+            price_max: string | null;
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "USD" | "CAD";
+            /** In Stock */
+            in_stock: boolean | null;
+            /** Variants */
+            variants: components["schemas"]["DiscoveredVariant"][] | null;
+            /** Watching */
+            watching: boolean;
+            /** Product Id */
+            product_id: number | null;
+        };
+        /** DiscoveredVariant */
+        DiscoveredVariant: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Price */
+            price: string;
+            /** In Stock */
+            in_stock: boolean | null;
+        };
+        /** DiscoveryAddFailure */
+        DiscoveryAddFailure: {
+            /** Key */
+            key: string;
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /** DiscoveryAddItem */
+        DiscoveryAddItem: {
+            /** Key */
+            key: string;
+            /** Variant Id */
+            variant_id?: string | null;
+        };
+        /** DiscoveryAddRequest */
+        DiscoveryAddRequest: {
+            /** Items */
+            items: components["schemas"]["DiscoveryAddItem"][];
+        };
+        /** DiscoveryAddResult */
+        DiscoveryAddResult: {
+            /** Added */
+            added: components["schemas"]["ProductWithWatch"][];
+            /** Already Watching */
+            already_watching: components["schemas"]["ProductWithWatch"][];
+            /** Failed */
+            failed: components["schemas"]["DiscoveryAddFailure"][];
+            /** Product Ids */
+            product_ids: {
+                [key: string]: number;
+            };
+        };
+        /** DiscoveryRead */
+        DiscoveryRead: {
+            /** Discovery Id */
+            discovery_id: string;
+            /** Source Url */
+            source_url: string;
+            /** Domain */
+            domain: string;
+            /** Strategy */
+            strategy: ("shopify" | "structured_data" | "sitemap") | null;
+            /** Total Found */
+            total_found: number;
+            /** Truncated */
+            truncated: boolean;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Items */
+            items: components["schemas"]["DiscoveredItem"][];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1773,6 +1907,74 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                     "image/*": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discover_api_v1_discover_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoverRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_discovered_api_v1_discover__discovery_id__add_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                discovery_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoveryAddRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryAddResult"];
                 };
             };
             /** @description Validation Error */

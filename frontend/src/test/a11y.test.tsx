@@ -311,6 +311,77 @@ describe("accessibility (axe)", () => {
     await expectNoAxeViolations(dialog);
   });
 
+  it("AddProductDialog browse grid", async () => {
+    const base = {
+      image_url: null,
+      price_max: null,
+      currency: "USD",
+      in_stock: true,
+      variants: null,
+      watching: false,
+      product_id: null,
+    };
+    server.use(
+      http.post("*/api/v1/discover", () =>
+        HttpResponse.json({
+          discovery_id: "d1",
+          source_url: "https://shopalpha.mock/catalog",
+          domain: "shopalpha.mock",
+          strategy: "structured_data",
+          total_found: 4,
+          truncated: false,
+          expires_at: "2030-01-01T00:00:00Z",
+          items: [
+            {
+              ...base,
+              key: "i0",
+              url: "https://s.mock/0",
+              title: "Plain",
+              price: "9.00",
+            },
+            {
+              ...base,
+              key: "i1",
+              url: "https://s.mock/1",
+              title: "Shirt",
+              price: "5.00",
+              price_max: "9.00",
+              variants: [{ id: "a", title: "Small", price: "5.00", in_stock: true }],
+            },
+            {
+              ...base,
+              key: "i2",
+              url: "https://s.mock/2",
+              title: "Owned",
+              price: "3.00",
+              watching: true,
+              product_id: 5,
+            },
+            {
+              ...base,
+              key: "i3",
+              url: "https://s.mock/3",
+              title: "Mystery",
+              price: null,
+            },
+          ],
+        }),
+      ),
+    );
+    renderWithProviders(
+      <AddProductDialogProvider>
+        <OpenAdd />
+      </AddProductDialogProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    await screen.findByRole("dialog", { name: "Add a product" });
+    await userEvent.click(screen.getByRole("tab", { name: "Browse a website" }));
+    await userEvent.type(screen.getByLabelText("Store page"), "shopalpha.mock/catalog");
+    await userEvent.click(screen.getByRole("button", { name: "Find products" }));
+    await screen.findByTestId("discovery-grid");
+    await expectNoAxeViolations(screen.getByRole("dialog"));
+  });
+
   it("Notification bell popover open", async () => {
     serveNotifications();
     const { container } = renderWithProviders(<NotificationBell />);

@@ -7,6 +7,8 @@ export interface ApiError {
   fieldErrors: Record<string, string>;
   /** Machine-readable code from a coded `{detail: {code, message}}` error (spec 16.7). */
   code?: string;
+  /** Seconds from a `Retry-After` header (429s), when present. */
+  retryAfter?: number;
 }
 
 interface ValidationItem {

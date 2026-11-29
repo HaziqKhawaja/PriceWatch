@@ -1450,7 +1450,7 @@ New router: `app/api/routes/discovery.py`.
   "discovery_id": "b7f3…",          // opaque, 128-bit random, url-safe
   "source_url": "https://shop.example/collections/shoes",
   "domain": "shop.example",
-  "strategy": "shopify" | "structured_data" | "sitemap",
+  "strategy": "shopify" | "structured_data" | "sitemap" | null,  // null when nothing was found
   "total_found": 300,               // candidates seen before the cap and budget
   "truncated": true,                // total_found > len(items)
   "expires_at": "2026-11-28T18:15:00Z",
@@ -1479,10 +1479,12 @@ New router: `app/api/routes/discovery.py`.
 | Status | When |
 |---|---|
 | 200 | Discovery ran. `items` may be empty: the UI then shows "We couldn't find products on that page. Try a category page, or add a product URL directly." |
-| 400 | 16.7 codes: `unsupported_retailer`/`api_key_required`, `disallowed_by_robots`, `blocked` (cooldown), `unsupported_currency` (the whole store prices in another currency). |
-| 422 | Not an absolute `http(s)` URL (`invalid_url`), or the URL fails `check_outbound_url` (`unsafe_url`). |
-| 429 | More than **10 discoveries per user per hour** (a `SlidingWindowLimiter` in memory, as in 17.3). `Retry-After` is set. Cache hits don't count. |
-| 502 | The input page itself couldn't be fetched (`fetch_failed`). Failures in later layers just move on to the next layer. |
+| 400 | The same codes and messages as single add (16.7): `invalid_url`, `unsafe_url`, `offsite_redirect`, `disallowed_by_robots`, `unsupported_retailer` (including Best Buy, which can't be browsed), `api_key_required` (Amazon), and `unsupported_currency` (only when nothing usable is left and at least one candidate was dropped for its currency). |
+| 422 | Request body validation only (FastAPI's validation array). |
+| 429 | `rate_limited`: more than **10 discoveries per user per hour** (an in-memory `SlidingWindowLimiter`, as in 17.3), with `Retry-After` set. Cache hits and preflight rejections (unsupported retailer, cooldown) don't count. A fetch failure does. |
+| 502 | `blocked` (including a retailer already in its cooldown) or `fetch_failed`, but only for the input page itself. Failures in later layers just move on to the next layer. A `blocked` response in a later layer sets the retailer's cooldown and ends the run with whatever was found so far. |
+
+All coded errors use the single-add shape: `{"detail": {"code": str, "message": str}}`.
 
 **Cache.** Results live in memory for **15 minutes**, keyed by `discovery_id`, with a second index on `(user_id, normalized_url)`. Re-submitting the same URL within the window returns the cached result instantly and doesn't count toward the rate limit. `watching` is recomputed on every response. The cache is bounded (LRU, 500 entries) and is per process, which is fine with the single uvicorn worker (17.5).
 
@@ -1497,20 +1499,20 @@ All fetches go through the existing `fetch()`, so they get the polite User-Agent
    - `Product` nodes with a URL become items.
    - `ItemList.itemListElement` entries (a `ListItem` with an `item` Product or a bare `url`) become items or URL-only candidates.
    Products without a URL are skipped. A page that is itself a single product page (exactly one `Product`, and its URL is the input) gives a one-item result.
-5. **Sitemap layer.** Read the `Sitemap:` lines from the cached robots.txt, else `<origin>/sitemap.xml`. In a sitemap index, prefer child sitemaps whose URL contains `product`, and read at most 3 children. Keep same-host URLs that match common product patterns (`/products/`, `/product/`, `/p/`, `/dp/`, `/ip/`), with a cap of 500 candidates. `defusedxml` parses the XML and gzip is supported. Each sitemap is capped at 5 MB.
-6. **Enrichment.** URL-only candidates (from layer 4 `ItemList` or layer 5) are fetched in sitemap/list order and parsed with the existing scraper chain (`detect` for new domains, the retailer's scraper for known ones) until the deadline or 60 items. Candidates that fail to parse are skipped. Items without a title are dropped. Items without a price are kept with `price: null`.
+5. **Sitemap layer.** Read the `Sitemap:` lines from the cached robots.txt, else `<origin>/sitemap.xml`. In a sitemap index, prefer child sitemaps whose URL contains `product`, and read at most 3 children. Keep same-host URLs that match common product patterns (`/products/`, `/product/`, `/p/`, `/dp/`, `/ip/`, and `/items/` for the mocks), with a cap of 500 candidates. `defusedxml` parses the XML (`fetch(expect="xml")`). Gzipped (`.gz`) sitemaps are skipped. Each sitemap is capped at 5 MB.
+6. **Enrichment.** URL-only candidates (from layer 4 `ItemList` or layer 5) are fetched in sitemap/list order and parsed with the existing scraper chain (`detect` for new domains, the retailer's scraper for known ones) until the deadline or 60 items. Any candidate that fails to scrape is skipped, so enriched items always have a price. `price: null` items come only from listing data that has a title and URL but no usable offer price. No new fetch starts once less than (the domain's spacing + 1 s) of the budget is left.
 7. **Finish.** De-duplicate by normalized URL. Drop unsupported currencies. Cap at 60. Sign image URLs. Compute `watching`. Store the result in the cache.
 
 The first of layers 3–5 that returns at least one item decides `strategy`. Later layers don't run.
 
 ### 19.5 Bulk add (`POST /discover/{id}/add`)
 
-- `404` "These results have expired. Browse the page again." when the discovery doesn't exist, has expired, or belongs to another user. The same response covers all three, so the endpoint reveals nothing.
-- `422` for an unknown `key`, more than 60 items, a missing `variant_id` on a variant product, or a `variant_id` that isn't one of the item's variants.
+- `404` `discovery_expired`, "These results have expired. Browse the page again.", when the discovery doesn't exist, has expired, or belongs to another user. The same response covers all three, so the endpoint reveals nothing.
+- `422` `invalid_selection` (a coded error) for an unknown or duplicate `key`, a missing `variant_id` on a variant product, a `variant_id` that isn't one of the item's variants, or a `variant_id` on an item without variants. An empty list or more than 60 items is a body validation error.
 - For each item, in one transaction per item, so one failure never rolls back the others:
   - **Variant URL:** `<url>?variant=<id>`, which the Shopify scraper already honours. The variant's price and stock are used for the seed.
   - **Existing product** with this URL: create the watch if missing. Otherwise the result is `already_watching`.
-  - **New product:** create the `Retailer` if needed (as `_scrape_new` does, `scraper_key` from the strategy: `shopify` or `generic`). Then create the `Product` with the discovered title, price, stock, currency and `image_url`, `last_scraped_at = discovered_at`, `next_scrape_at` from `next_scrape_time`, and one `PriceSnapshot` (`scraped_at = discovered_at`). Finally create the `Watch` with default settings.
+  - **New product:** create the `Retailer` if needed (as `_scrape_new` does). Its `scraper_key` is `shopify` for the Shopify strategy, or for a structured-data item on a Shopify-looking page with a `/products/<handle>` URL. Otherwise it's the key the scraper chain used, or `generic`. A variant's id becomes `external_id`. Then create the `Product` with the discovered title, price, stock, currency and `image_url`, `last_scraped_at = discovered_at`, `next_scrape_at` from `next_scrape_time`, and one `PriceSnapshot` (`scraped_at = discovered_at`). Finally create the `Watch` with default settings.
   - Items with `price: null` aren't seeded. They fall back to the single-add path (`add_product_for_user`, a live scrape), at most 5 per request. Any beyond that fail with `price_unknown`, "Add this one from its product URL".
 - Response `200`:
 
@@ -1518,10 +1520,12 @@ The first of layers 3–5 that returns at least one item decides `strategy`. Lat
 {
   "added": [ProductWithWatch],
   "already_watching": [ProductWithWatch],
-  "failed": [{"key": "i7", "code": "…", "message": "…"}]
+  "failed": [{"key": "i7", "code": "…", "message": "…"}],
+  "product_ids": {"i0": 17, "i2": 23}   // item key -> product id, for added + already_watching
 }
 ```
 
+- An unexpected database error on one item becomes `failed` with `add_failed`, so it can't fail the whole request.
 - Watches created this way have no target price. Alerts work as they do for single add once the user sets one.
 - The add itself isn't rate-limited beyond the 60-item cap. It needs a cached discovery, and creating that is rate-limited.
 
@@ -1568,10 +1572,12 @@ See FRONTEND_SPEC 7.3 (Add Product dialog, "Browse a website" tab) and 7.2/7.4 (
   - `/discover`: 200 with items, 200 empty, 400 for each preflight code, 422, 429 with `Retry-After`, 502.
   - Bulk add: seeded new product, existing product, already watching, variant required/invalid, `price_unknown` fallback and overflow, partial failure isolation, the expired/other-user 404.
   - `image_url` appears on product, watch summary and discovery payloads.
-- **Mock retailers:**
-  - Listing pages (`/items` and `/stores/{key}/items`) gain JSON-LD `ItemList` markup and item images (static PNGs).
-  - One mock store gets a Shopify-shaped `/products.json` with multi-price variants.
-  - One mock store exposes only `sitemap.xml`.
+- **Mock retailers** (one per layer):
+  - shopalpha `/catalog`: an `ItemList` of full `Product`s (structured data, no enrichment).
+  - betamart `/catalog`: an `ItemList` of URL-only entries (structured data plus enrichment).
+  - gammagoods `/`: no product data, but a `Sitemap:` line in robots.txt (the sitemap layer).
+  - `deltashop.mock`: a new Shopify-shaped store, not seeded, with `/products.json`, collection feeds and multi-price variants (the Shopify layer and new-domain discovery).
+  - All of them serve generated PNG images.
 - **Frontend:** see FRONTEND_SPEC 11.
 - Coverage stays at or above 85%.
 - **Live:** on the compose stack:
@@ -1585,6 +1591,8 @@ See FRONTEND_SPEC 7.3 (Add Product dialog, "Browse a website" tab) and 7.2/7.4 (
 - Pages that render their product grid with client-side JavaScript and publish no structured data or sitemap return nothing. Headless rendering is out of scope.
 - The seed uses discovery-time data. A listing page's price can lag the product page by up to one scrape interval.
 - The cache and limiters live in memory: a restart clears them, and they assume one worker.
+- Gzipped sitemaps are skipped.
+- The Shopify layer asks for at most 60 products, so `total_found` can't show that a larger collection has more.
 - Image tokens never expire. Rotating `JWT_SECRET` breaks cached image URLs until the next API response re-signs them.
 
 ### 19.11 Site suggestions (autocomplete)
