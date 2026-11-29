@@ -175,7 +175,12 @@ export function VariantPicker({
         </Alert>
       )}
 
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+      {/* Pinned to the bottom of the scrolling dialog/sheet (both p-6) so the confirm
+          button stays reachable however many variants there are. */}
+      <div
+        data-testid="variant-actions"
+        className="sticky -bottom-6 -mx-6 -mb-6 flex flex-col-reverse gap-2 border-t bg-background px-6 pb-6 pt-4 sm:flex-row sm:justify-end"
+      >
         {onCancel && (
           <Button type="button" variant="outline" disabled={pending} onClick={onCancel}>
             Cancel
