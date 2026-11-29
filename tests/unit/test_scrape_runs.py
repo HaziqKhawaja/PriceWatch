@@ -6,9 +6,10 @@ import pytest
 import responses
 from sqlalchemy import select
 
-from app.models import PriceSnapshot, Product, Retailer, ScrapeRun
+from app.models import PriceSnapshot, Product, Retailer, ScrapeRun, User, Watch
 from app.scrapers.base import ParseError, ScrapeResult, UnsupportedURLError
 from app.services import scrape_runs
+from app.services.auth import create_user
 from app.services.rate_limit import DomainRateLimiter
 from app.services.scrape_runs import (
     RunInProgressError,
@@ -71,10 +72,18 @@ def evaluate_calls(monkeypatch):
     return calls
 
 
-def make_product(db, domain, url, title="Old title", price="1.00"):
+def make_product(db, domain, url, title="Old title", price="1.00", watched=True, paused=False):
+    """Only watched products are scraped (SPEC 20.10), so watch it unless told otherwise."""
     retailer = db.scalar(select(Retailer).where(Retailer.domain == domain))
     p = Product(retailer=retailer, url=url, title=title, current_price=Decimal(price))
     db.add(p)
+    db.flush()
+    if watched:
+        email = "runs@example.com"
+        user = db.scalar(select(User).where(User.email == email)) or create_user(
+            db, email, "pw-pw-pw-pw"
+        )
+        db.add(Watch(user_id=user.id, product_id=p.id, active=not paused))
     db.commit()
     return p
 
@@ -286,6 +295,42 @@ def test_manual_run_scrapes_products_that_are_not_due(
 
 
 @responses.activate
+def test_unwatched_products_are_skipped_by_due_and_manual_runs(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    make_product(db_session, "shopalpha.mock", SA, watched=False)
+    calls = fake_scrape(monkeypatch, OK_RESULT)
+    assert scrape_runs.has_due_products(db_session) is False
+    assert counts(run_once(db_session, factory)) == (0, 0, 0, 0)
+    assert counts(run_once(db_session, factory, due_only=False)) == (0, 0, 0, 0)
+    assert calls == []
+
+
+def test_paused_only_products_are_checked(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    make_product(db_session, "shopalpha.mock", SA, paused=True)
+    calls = fake_scrape(monkeypatch, OK_RESULT)
+    assert scrape_runs.has_due_products(db_session) is True
+    assert counts(run_once(db_session, factory)) == (1, 1, 0, 0)
+    assert [c[0] for c in calls] == [SA]
+
+
+def test_watching_a_skipped_product_makes_it_due_again(
+    db_session, seed_retailers, factory, evaluate_calls, monkeypatch
+):
+    p = make_product(db_session, "shopalpha.mock", SA, watched=False)
+    calls = fake_scrape(monkeypatch, OK_RESULT)
+    assert counts(run_once(db_session, factory)) == (0, 0, 0, 0)
+    user = create_user(db_session, "late@example.com", "pw-pw-pw-pw")
+    db_session.add(Watch(user_id=user.id, product_id=p.id))
+    db_session.commit()
+    assert scrape_runs.has_due_products(db_session) is True
+    assert counts(run_once(db_session, factory)) == (1, 1, 0, 0)
+    assert [c[0] for c in calls] == [SA]
+
+
+@responses.activate
 def test_run_scrape_cycle_runs(db_session, seed_retailers, factory, evaluate_calls):
     make_product(db_session, "shopalpha.mock", SA)
     responses.get(SA, content_type="text/html", body=html("shopalpha_in_stock.html"))
@@ -315,7 +360,7 @@ def _alert_setup(db, hook_status):
     from app.models import Notification, Watch
     from app.services.auth import create_user
 
-    p = make_product(db, "shopalpha.mock", SA)
+    p = make_product(db, "shopalpha.mock", SA, watched=False)
     u = create_user(db, "alert@example.com", "pw-pw-pw-pw")
     w = Watch(
         user_id=u.id,
@@ -427,10 +472,10 @@ OK_RESULT = ScrapeResult(Decimal("9.99"), True, "New title", "X")
 INTERVAL = timedelta(minutes=360)
 
 
-def run_once(db, factory):
+def run_once(db, factory, due_only=True):
     db.query(ScrapeRun).update({"finished_at": datetime.now(UTC)})
     run = new_run(db)
-    execute_scrape_run(run.id, factory)
+    execute_scrape_run(run.id, factory, due_only=due_only)
     db.refresh(run)
     return run
 

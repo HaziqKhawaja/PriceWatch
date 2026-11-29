@@ -416,6 +416,12 @@ FastAPI returns `{"detail": string}` or, for validation errors, `{"detail": [{"l
 | 422 | Inline field error ("Enter a full product URL starting with http:// or https://") |
 | 502 | Inline error "Couldn't fetch that product right now" with a Retry button |
 
+**Pick a variant on add (SPEC 20.9).** When `POST /products` returns 400 `variant_required` with `detail.variants`, the "Paste a link" tab swaps its form for a picker view. The dialog stays open, the URL is kept, and nothing has been added yet.
+- **Header:** a "← Back" button that returns to the form with the URL intact, then the text "<title> has several variants. Pick one to track."
+- **Picker:** the same option-group chips, fallback list and summary as §7.9, shared through `components/variants/VariantPicker.tsx`, with no current variant.
+- **Confirm:** "Add this variant" submits `POST /products {url: variant.url}` through the normal add mutation. Success behaves as an ordinary add (201 navigates, 200 toasts). Errors show inline above the button.
+- `parseApiError` keeps `detail.variants` (typed `VariantChoices`) on the `ApiError`. Without it, `variant_required` shows the message as before.
+
 #### 7.3.1 "Browse a website" tab (SPEC 19)
 
 The dialog gets two tabs at the top: **Product URL** (everything above, unchanged) and **Browse a website**. The last-used tab is remembered for the session. The browse tab keeps its state (the grid and the selection) when the user switches tabs. Closing the dialog resets it.
@@ -698,7 +704,7 @@ Direction is never shown by color alone. Price changes always have a ▲/▼ gly
 | Auth pages | Login success redirects to `next`; bad credentials message; register 409; client-side validation |
 | RequireAuth | Loading state; redirect when `me` returns 401 |
 | Watchlist | Rows render from summary; no Status column, paused rows dimmed; headline price suffix and target coloring; empty state; optimistic pause with rollback on error; mobile card layout at narrow width |
-| AddProductDialog | 201 navigates; 200 toast; 400/422/502 inline errors; dialog locked while pending |
+| AddProductDialog | 201 navigates; 200 toast; 400/422/502 inline errors; dialog locked while pending; `variant_required` with variants opens the picker, Back keeps the URL, Add this variant posts the variant URL; without variants the message shows inline |
 | Site suggestions | No query below 2 chars or for URL/domain input; debounce (fake timers); rows render name/domain/region/logo placeholder; keyboard ↑/↓/Enter/Esc; click picks and submits discovery with `url`; empty-state row; 429/error closes silently; bare-domain normalization; non-URL/non-domain submit error; combobox ARIA attributes |
 | Browse a website | Tab switch; skeleton while pending; 400/422/429/502 errors; empty state; grid uses at most 3 columns; filter and sort (nulls last); select-all scoped to filtered selectable items; variant gating; watching cards not selectable; external link doesn't toggle; keyboard toggling; full success closes and invalidates; partial failure keeps the dialog with inline errors; expired 404 → Browse again |
 | Images | Thumbnail renders from `image_url`; placeholder on null and on `error` event (watchlist row, card, product header, discovery card) |
@@ -801,6 +807,7 @@ Each milestone is its own branch off `main` and merges before the next one start
 | G2 | Browse a website | §7.3.1 (SPEC 19, milestone G2) | Browsing a mock listing page shows the grid; adding a selection (including a variant) lands in the watchlist |
 | G3 | Site suggestions | §7.3.1 company name suggestions (SPEC 19.11, milestone G3) | Typing "shop" suggests the seeded mock store; picking it opens the grid |
 | V1 | Variant picker | §7.9 (SPEC 20, milestone V1) | Changing a DeltaShop tent variant from the product page and from the watchlist moves the watch with its settings |
+| V2 | Pick on add | §7.3 "Pick a variant on add" (SPEC 20.9) | Pasting the DeltaShop tent URL shows the picker and adds the chosen variant |
 
 ## 15. Future Work & Open Questions
 

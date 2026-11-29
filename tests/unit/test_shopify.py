@@ -393,3 +393,28 @@ def test_parse_variants_skips_bad_prices():
 def test_parse_variants_errors(body):
     with pytest.raises(ParseError):
         parse_variants_json(body)
+
+
+@responses.activate
+def test_variant_required_carries_the_parsed_variants():
+    mock_js("shopify_different_price_variants.json")
+    for url in (PAGE, f"{PAGE}?variant=999"):
+        with pytest.raises(ParseError) as info:
+            scrape(url)
+        assert info.value.code == "variant_required"
+        assert info.value.variants.title == "Hoodie"
+        assert len(info.value.variants.variants) > 1
+
+
+@responses.activate
+def test_variant_required_with_unparseable_variants_has_none(monkeypatch):
+    from app.scrapers import shopify
+
+    def broken(*a, **k):
+        raise ParseError("nope", code="no_price")
+
+    monkeypatch.setattr(shopify, "parse_variants_json", broken)
+    mock_js("shopify_different_price_variants.json")
+    with pytest.raises(ParseError) as info:
+        scrape()
+    assert (info.value.code, info.value.variants) == ("variant_required", None)

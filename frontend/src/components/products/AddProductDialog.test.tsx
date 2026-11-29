@@ -263,4 +263,134 @@ describe("AddProductDialogProvider", () => {
       await screen.findByRole("dialog", { name: "Add a product" }),
     ).toBeInTheDocument();
   });
+
+  describe("variant picker (SPEC 20.9)", () => {
+    const TENT_URL = "https://deltashop.mock/products/tent";
+    const v = (id: string, options: string[], price: string, in_stock = true) => ({
+      id,
+      title: options.join(" / "),
+      options,
+      price,
+      in_stock,
+      image_url: null,
+      url: `${TENT_URL}?variant=${id}`,
+    });
+    const variantRequired = {
+      detail: {
+        code: "variant_required",
+        message: "This product has several variants. Pick one to add it.",
+        variants: {
+          title: "Basecamp Tent",
+          currency: "USD",
+          options: [{ name: "Size", values: ["2-Person", "4-Person"] }],
+          variants: [v("1", ["2-Person"], "199.00"), v("2", ["4-Person"], "299.00")],
+        },
+      },
+    };
+
+    function mockAdd(handler: (url: string) => Response | Promise<Response>) {
+      const urls: string[] = [];
+      server.use(
+        http.post("*/api/v1/products", async ({ request }) => {
+          const { url } = (await request.json()) as { url: string };
+          urls.push(url);
+          return handler(url);
+        }),
+      );
+      return urls;
+    }
+
+    const respond = (url: string) =>
+      url.includes("?variant=")
+        ? HttpResponse.json(product, { status: 201 })
+        : HttpResponse.json(variantRequired, { status: 400 });
+
+    async function openPicker() {
+      renderWithProviders(<Harness />);
+      await submit(TENT_URL);
+      await screen.findByText("Basecamp Tent has several variants. Pick one to track.");
+    }
+
+    it("shows the picker, then adds the chosen variant URL", async () => {
+      const urls = mockAdd(respond);
+      await openPicker();
+      expect(screen.queryByLabelText("Product URL")).not.toBeInTheDocument();
+      const confirm = screen.getByRole("button", { name: "Add this variant" });
+      expect(confirm).toBeDisabled();
+      await userEvent.click(screen.getByRole("radio", { name: "4-Person" }));
+      expect(screen.getByText("$299.00")).toBeInTheDocument();
+      await userEvent.click(confirm);
+      await waitFor(() =>
+        expect(screen.getByTestId("where")).toHaveTextContent("/products/7"),
+      );
+      expect(urls).toEqual([TENT_URL, `${TENT_URL}?variant=2`]);
+      expect(toast.success).toHaveBeenCalledWith("Now watching Widget Pro");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("Back returns to the form with the URL intact", async () => {
+      mockAdd(respond);
+      await openPicker();
+      await userEvent.click(screen.getByRole("button", { name: "← Back" }));
+      expect(screen.getByLabelText("Product URL")).toHaveValue(TENT_URL);
+      expect(screen.queryByText(/has several variants/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("shows errors inline and stays on the picker", async () => {
+      mockAdd((url) =>
+        url.includes("?variant=")
+          ? HttpResponse.json(
+              { detail: { code: "already_exists", message: "Nope, try later." } },
+              { status: 502 },
+            )
+          : HttpResponse.json(variantRequired, { status: 400 }),
+      );
+      await openPicker();
+      await userEvent.click(screen.getByRole("radio", { name: "2-Person" }));
+      await userEvent.click(screen.getByRole("button", { name: "Add this variant" }));
+      expect(await screen.findByText("Nope, try later.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Add this variant" })).toBeEnabled();
+    });
+
+    it("locks the dialog while adding", async () => {
+      mockAdd(async (url) => {
+        if (!url.includes("?variant="))
+          return HttpResponse.json(variantRequired, { status: 400 });
+        await delay(200);
+        return HttpResponse.json(product, { status: 201 });
+      });
+      await openPicker();
+      await userEvent.click(screen.getByRole("radio", { name: "2-Person" }));
+      await userEvent.click(screen.getByRole("button", { name: "Add this variant" }));
+      expect(screen.getByRole("button", { name: "← Back" })).toBeDisabled();
+      await userEvent.keyboard("{Escape}");
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.getByTestId("where")).toHaveTextContent("/products/7"),
+      );
+    });
+
+    it("resets the picker when the tab changes or the dialog reopens", async () => {
+      mockAdd(respond);
+      await openPicker();
+      await userEvent.click(screen.getByRole("tab", { name: "Browse a website" }));
+      await userEvent.click(screen.getByRole("tab", { name: "Product URL" }));
+      expect(screen.getByLabelText("Product URL")).toBeInTheDocument();
+      expect(screen.queryByText(/has several variants/)).not.toBeInTheDocument();
+    });
+
+    it("without variants, variant_required shows the message", async () => {
+      mockAdd(() =>
+        HttpResponse.json(
+          { detail: { code: "variant_required", message: "Use a variant link." } },
+          { status: 400 },
+        ),
+      );
+      renderWithProviders(<Harness />);
+      await submit();
+      expect(await screen.findByText("Use a variant link.")).toBeInTheDocument();
+      expect(screen.getByLabelText("Product URL")).toBeInTheDocument();
+    });
+  });
 });

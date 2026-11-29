@@ -6,6 +6,7 @@ export class ApiRequestError extends Error implements ApiError {
   readonly fieldErrors: Record<string, string>;
   readonly code?: string;
   readonly retryAfter?: number;
+  readonly variants?: ApiError["variants"];
 
   constructor(error: ApiError) {
     super(error.message);
@@ -14,6 +15,7 @@ export class ApiRequestError extends Error implements ApiError {
     this.fieldErrors = error.fieldErrors;
     this.code = error.code;
     this.retryAfter = error.retryAfter;
+    this.variants = error.variants;
   }
 }
 

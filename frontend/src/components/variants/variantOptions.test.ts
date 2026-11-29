@@ -17,6 +17,7 @@ const v = (
   title: options.join(" / "),
   options,
   price: "10.00",
+  url: `https://shop.mock/p?variant=${id}`,
   in_stock,
 });
 

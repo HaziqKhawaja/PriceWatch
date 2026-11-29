@@ -39,6 +39,11 @@ def product_handle(url: str) -> str | None:
     return None
 
 
+def variant_url(origin: str, handle: str, variant_id: str) -> str:
+    """The product URL of one variant (what POST /products takes, SPEC 20.9)."""
+    return f"{origin}/products/{handle}?variant={variant_id}"
+
+
 def page_currency(html: str) -> str | None:
     """Currency published on a product page: JSON-LD priceCurrency, else og:price:currency."""
     soup = BeautifulSoup(html, "html.parser")
@@ -92,7 +97,16 @@ class ShopifyScraper(BaseScraper):
                 url, domain=domain, rate_limit_seconds=rate_limit_seconds
             )
         wanted = parse_qs(parts.query).get("variant", [None])[0]
-        result = self.parse_product_json(response.text, variant=wanted)
+        try:
+            result = self.parse_product_json(response.text, variant=wanted)
+        except ParseError as exc:
+            if exc.code == "variant_required":
+                # Let add-product offer the picker (SPEC 20.9); unparseable leaves it None.
+                try:
+                    exc.variants = parse_variants_json(response.text, api_url)
+                except ParseError:
+                    exc.variants = None
+            raise
         return replace(result, image_url=normalize_image_url(result.image_url, api_url))
 
     def parse_product_json(self, body: str, *, variant: str | None = None) -> ScrapeResult:

@@ -20,6 +20,28 @@ class ProductVariant(BaseModel):
     price: Money
     in_stock: bool | None
     image_url: ImageURL = None
+    # The variant's product URL: <origin>/products/<handle>?variant=<id> (POST /products takes it).
+    url: str
+
+
+class VariantChoices(BaseModel):
+    """The variants of a product that couldn't be added without picking one (SPEC 20.9)."""
+
+    title: str
+    currency: Currency
+    options: list[VariantOption]
+    variants: list[ProductVariant]
+
+
+class AddProductErrorDetail(BaseModel):
+    code: str
+    message: str
+    # Set only for code "variant_required" on Shopify stores (SPEC 20.9).
+    variants: VariantChoices | None = None
+
+
+class AddProductErrorBody(BaseModel):
+    detail: AddProductErrorDetail
 
 
 class ProductVariantsRead(BaseModel):

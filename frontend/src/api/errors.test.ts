@@ -58,6 +58,31 @@ describe("parseApiError", () => {
     );
   });
 
+  it("keeps detail.variants on a coded error", () => {
+    const variants = {
+      title: "Tent",
+      currency: "USD",
+      options: [{ name: "Size", values: ["S", "M"] }],
+      variants: [],
+    };
+    const err = parseApiError(
+      { detail: { code: "variant_required", message: "Pick one.", variants } },
+      400,
+    );
+    expect(err.code).toBe("variant_required");
+    expect(err.variants).toEqual(variants);
+  });
+
+  it("ignores null or malformed detail.variants", () => {
+    for (const variants of [null, "x", {}]) {
+      const err = parseApiError(
+        { detail: { code: "variant_required", message: "Pick one.", variants } },
+        400,
+      );
+      expect(err.variants).toBeUndefined();
+    }
+  });
+
   it("falls back for unknown bodies", () => {
     expect(parseApiError(null, 404).message).toBe("Request failed (404).");
     expect(parseApiError("oops", 500).message).toMatch(/went wrong/);

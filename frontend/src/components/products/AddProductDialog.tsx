@@ -6,6 +6,8 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { z } from "@/lib/zod";
 import { useAddProduct } from "@/api/queries/products";
+import type { VariantChoices } from "@/api/errors";
+import { VariantPicker } from "@/components/variants/VariantPicker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -79,12 +81,16 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
   const [tab, setTab] = useState<TabValue>(readStoredTab);
   const [wide, setWide] = useState(false);
   const [emptyBrowse, setEmptyBrowse] = useState(false);
+  // Set when POST /products asked for a variant (SPEC 20.9); swaps the form for the picker.
+  const [choices, setChoices] = useState<VariantChoices | null>(null);
   // True while the Browse tab's suggestions list is open: Escape then closes only the list.
   const suggestOpen = useRef(false);
   const closeDialog = useCallback(() => onOpenChange(false), [onOpenChange]);
   const changeTab = (next: string) => {
     const value: TabValue = next === "browse" ? "browse" : "product";
     setTab(value);
+    setChoices(null);
+    addProduct.reset();
     try {
       sessionStorage.setItem(TAB_STORAGE_KEY, value);
     } catch {
@@ -99,6 +105,7 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
     if (open) {
       reset({ url: "" });
       resetMutation();
+      setChoices(null);
     }
   }, [open, reset, resetMutation]);
 
@@ -107,14 +114,17 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
     onOpenChange(next);
   };
 
-  const onSubmit = async ({ url }: FormValues) => {
+  const submitUrl = async (url: string) => {
     let result;
     try {
       result = await addProduct.mutateAsync(url);
     } catch (e) {
-      const status = (e as { status?: number }).status;
-      if (status === 422) {
+      const err = e as { status?: number; code?: string; variants?: VariantChoices };
+      if (err.status === 422) {
         setError("url", { message: INVALID_URL_MESSAGE }, { shouldFocus: true });
+      } else if (err.code === "variant_required" && err.variants) {
+        addProduct.reset();
+        setChoices(err.variants);
       }
       return; // other errors are rendered from the mutation state
     }
@@ -129,7 +139,13 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
     }
     onOpenChange(false);
     reset({ url: "" });
+    setChoices(null);
     navigate(`/products/${product.id}`);
+  };
+  const onSubmit = ({ url }: FormValues) => submitUrl(url);
+  const backToForm = () => {
+    setChoices(null);
+    addProduct.reset();
   };
 
   const error = addProduct.error;
@@ -176,55 +192,84 @@ export function AddProductDialog({ open, onOpenChange }: AddProductDialogProps) 
             aria-labelledby={undefined}
             aria-label="Add a single product"
           >
-            <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
-              {showAlert && (
-                <Alert variant="destructive">
-                  <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-                    <span>{alertMessage}</span>
-                    {status === 502 && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={pending}
-                        onClick={() => void handleSubmit(onSubmit)()}
-                      >
-                        Try again
-                      </Button>
-                    )}
-                  </AlertDescription>
-                </Alert>
-              )}
-              <div className="space-y-2">
-                <Label htmlFor="product-url">Product URL</Label>
-                <Input
-                  id="product-url"
-                  type="url"
-                  autoFocus
-                  autoComplete="off"
-                  placeholder="https://shopalpha.mock/items/1001"
-                  disabled={pending}
-                  aria-invalid={urlError ? true : undefined}
-                  aria-describedby={urlError ? "product-url-error" : undefined}
-                  {...register("url")}
-                />
-                {urlError && (
-                  <p
-                    id="product-url-error"
-                    role="alert"
-                    className="text-sm text-destructive"
+            {choices ? (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={pending}
+                    onClick={backToForm}
                   >
-                    {urlError}
+                    ← Back
+                  </Button>
+                  <p className="text-sm">
+                    {choices.title} has several variants. Pick one to track.
                   </p>
-                )}
+                </div>
+                <VariantPicker
+                  options={choices.options}
+                  variants={choices.variants}
+                  currency={choices.currency}
+                  currentVariantId={null}
+                  confirmLabel="Add this variant"
+                  pending={pending}
+                  error={showAlert ? alertMessage : null}
+                  onConfirm={(variant) => void submitUrl(variant.url)}
+                />
               </div>
-              <DialogFooter>
-                <Button type="submit" disabled={pending}>
-                  {pending && <Loader2 className="animate-spin" aria-hidden="true" />}
-                  {pending ? "Fetching product…" : "Add product"}
-                </Button>
-              </DialogFooter>
-            </form>
+            ) : (
+              <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+                {showAlert && (
+                  <Alert variant="destructive">
+                    <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                      <span>{alertMessage}</span>
+                      {status === 502 && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={pending}
+                          onClick={() => void handleSubmit(onSubmit)()}
+                        >
+                          Try again
+                        </Button>
+                      )}
+                    </AlertDescription>
+                  </Alert>
+                )}
+                <div className="space-y-2">
+                  <Label htmlFor="product-url">Product URL</Label>
+                  <Input
+                    id="product-url"
+                    type="url"
+                    autoFocus
+                    autoComplete="off"
+                    placeholder="https://shopalpha.mock/items/1001"
+                    disabled={pending}
+                    aria-invalid={urlError ? true : undefined}
+                    aria-describedby={urlError ? "product-url-error" : undefined}
+                    {...register("url")}
+                  />
+                  {urlError && (
+                    <p
+                      id="product-url-error"
+                      role="alert"
+                      className="text-sm text-destructive"
+                    >
+                      {urlError}
+                    </p>
+                  )}
+                </div>
+                <DialogFooter>
+                  <Button type="submit" disabled={pending}>
+                    {pending && <Loader2 className="animate-spin" aria-hidden="true" />}
+                    {pending ? "Fetching product…" : "Add product"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            )}
           </TabsContent>
           <TabsContent
             value="browse"

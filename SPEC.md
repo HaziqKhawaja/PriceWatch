@@ -1787,9 +1787,44 @@ The old product stays (other users may watch it, and its history is kept). Unwat
 ### 20.7 Known limitations
 
 - Only Shopify stores (20.1). Generic stores with per-offer URLs are future work.
-- Pasting a multi-price Shopify product URL in the Add Product dialog still fails with `variant_required`. The fix is to paste a variant URL, or to add it from Browse a website and pick a variant. Opening the picker from that error is future work.
-- Unwatched products (left behind by a variant change or a deleted watch) are still scraped. Pruning them is future work.
+- ~~Pasting a multi-price Shopify URL fails with `variant_required`~~: solved in V2 (20.9).
+- ~~Unwatched products are still scraped~~: solved in V2 (20.10).
 
 ### 20.8 Milestone
 
 **V1 — Variant picker.** Covers 20.2–20.6 and FRONTEND_SPEC 7.9. Done when backend and frontend tests and lint pass and the 20.6 live check passes.
+
+**V2 — Picker on add, and no checks for unwatched products.** Covers 20.9–20.11 and FRONTEND_SPEC 7.3 "Pick a variant on add". Done when tests and lint pass and the 20.11 live check passes.
+
+### 20.9 Pick a variant when adding (V2)
+
+The Add Product dialog offers the picker instead of a dead-end error when a pasted Shopify product URL has variants with different prices. Products are created only once a variant is picked.
+
+- `ParseError` gains `variants` (a `ShopifyVariants` or `None`). When `ShopifyScraper.scrape` raises `variant_required` (several prices with no `?variant=`, or a `?variant=` that doesn't exist), it attaches `parse_variants_json(body, api_url)` before re-raising. If that parse fails, `variants` stays `None`. This covers both the known-retailer path and `detect()` for new domains.
+- `POST /products` turns that error into `400` with detail `AddProductErrorDetail {code: "variant_required", message: "This product has several variants. Pick one to add it.", variants: VariantChoices}`:
+  - `title`: the product title, with no variant suffix;
+  - `currency`: `resolve_currency(None, url)`, because `.js` publishes none;
+  - `options` and `variants` as in 20.3.
+  
+  Each `ProductVariant` now carries `url` (`<origin>/products/<handle>?variant=<id>`), and the 20.3 variants endpoint fills it too. Without variant data (generic stores), the error is unchanged and has no `variants` key. `AddProductErrorBody` is declared as the 400/502 response model of `POST /products` so the client gets typed details.
+- The picked variant is added with a normal `POST /products {url: variant.url}`. That scrapes it as usual: one or two more polite fetches, usually no wait because the user takes a few seconds to pick.
+- The parsed list is also put in the variants cache (20.3), so a later Change variant on the new product needs no fetch.
+
+### 20.10 Unwatched products aren't checked (V2)
+
+- The scheduler only checks products with **at least one watch**, active or paused. Paused watches only silence alerts, so their history keeps filling.
+- The rule is one `EXISTS (watches.product_id = products.id)` condition. It applies in `has_due_products`, in the due-products query, and in manual admin runs (`due_only=False`).
+- Unwatched products and their history are kept. A watch added later (pasted URL, Browse a website, Watch this product, Change variant) makes the product due again right away, because its `next_scrape_at` stayed in the past while it was skipped. It gets refreshed on the next scheduler tick.
+- Admin `scrape-runs` counts only include watched products.
+
+### 20.11 Testing (V2)
+
+- Unit: `ShopifyScraper.scrape` attaches variants on both `variant_required` paths, and a bad body leaves `variants` as `None`.
+- API:
+  - the `POST /products` 400 for a multi-price Shopify URL, on a known retailer and on a new domain via `detect()`, carries `variants` with URLs, and adding a `variant.url` afterwards succeeds;
+  - a generic store's `variant_required` has no `variants`;
+  - the variants cache is primed by the failed add.
+- Scheduler: unwatched products are skipped (due and manual runs), paused-only products are checked, and re-watching makes a skipped product due.
+- **Live check:**
+  1. Paste `http://deltashop.mock:8080/products/basecamp-tent` in Add Product and pick 2-Person / Sand. It's added at $204.
+  2. Delete that watch, trigger an admin scrape run, and confirm the product isn't attempted.

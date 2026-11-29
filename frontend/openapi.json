@@ -476,6 +476,26 @@
               }
             }
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddProductErrorBody"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddProductErrorBody"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1620,6 +1640,46 @@
   },
   "components": {
     "schemas": {
+      "AddProductErrorBody": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/AddProductErrorDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "AddProductErrorBody"
+      },
+      "AddProductErrorDetail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "variants": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VariantChoices"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "AddProductErrorDetail"
+      },
       "Body_login_api_v1_auth_login_post": {
         "properties": {
           "grant_type": {
@@ -2560,6 +2620,10 @@
               }
             ],
             "title": "Image Url"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
           }
         },
         "type": "object",
@@ -2568,7 +2632,8 @@
           "title",
           "options",
           "price",
-          "in_stock"
+          "in_stock",
+          "url"
         ],
         "title": "ProductVariant"
       },
@@ -3427,6 +3492,45 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VariantChoices": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "CAD"
+            ],
+            "title": "Currency"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/VariantOption"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/ProductVariant"
+            },
+            "type": "array",
+            "title": "Variants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "currency",
+          "options",
+          "variants"
+        ],
+        "title": "VariantChoices",
+        "description": "The variants of a product that couldn't be added without picking one (SPEC 20.9)."
       },
       "VariantOption": {
         "properties": {

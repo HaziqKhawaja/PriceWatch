@@ -9,8 +9,10 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import PriceSnapshot, Product, Retailer, User, Watch
+from app.schemas.variants import ProductVariant, VariantChoices, VariantOption
 from app.scrapers.base import ParseError, ScrapeResult, UnsupportedURLError, resolve_currency
 from app.scrapers.registry import detect, get_scraper_by_key
+from app.scrapers.shopify import ShopifyVariants, product_handle, variant_url
 from app.services import url_safety
 from app.services.scrape_runs import next_scrape_time
 from app.services.scraping import FetchError, scrape
@@ -23,13 +25,67 @@ class AddProductError(Exception):
     """Adding a product failed for a reason the user can act on (spec 16.7)."""
 
     def __init__(
-        self, code: str, message: str, status: int = 400, retry_after: float | None = None
+        self,
+        code: str,
+        message: str,
+        status: int = 400,
+        retry_after: float | None = None,
+        variants: VariantChoices | None = None,
     ):
         super().__init__(message)
         self.code = code
         self.message = message
         self.status = status
         self.retry_after = retry_after  # seconds; set on 429 errors (Retry-After)
+        self.variants = variants  # set on variant_required for Shopify stores (SPEC 20.9)
+
+    def detail(self) -> dict:
+        """The HTTP error detail: {code, message}, plus `variants` only when set."""
+        detail: dict = {"code": self.code, "message": self.message}
+        if self.variants is not None:
+            detail["variants"] = self.variants.model_dump(mode="json")
+        return detail
+
+
+def variant_models(data: ShopifyVariants, origin: str, handle: str) -> list[ProductVariant]:
+    return [
+        ProductVariant(
+            id=v.id,
+            title=v.title,
+            options=list(v.options),
+            price=v.price,
+            in_stock=v.available,
+            image_url=v.image_url,
+            url=variant_url(origin, handle, v.id),
+        )
+        for v in data.variants
+    ]
+
+
+def _variant_required(normalized: str, exc: ParseError) -> AddProductError | None:
+    """The picker error for a Shopify variant_required with attached variants (SPEC 20.9);
+    also primes the variants cache so a later Change variant needs no fetch."""
+    data = exc.variants
+    handle = product_handle(normalized)
+    if exc.code != "variant_required" or not isinstance(data, ShopifyVariants) or not handle:
+        return None
+    from app.services.variants import variants_cache  # circular at module level
+
+    parts = urlsplit(normalized)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    variants_cache.put(f"{origin}/products/{handle}", data)
+    choices = VariantChoices(
+        title=data.title,
+        currency=resolve_currency(None, normalized),
+        options=[VariantOption(name=n, values=list(v)) for n, v in data.options],
+        variants=variant_models(data, origin, handle),
+    )
+    return AddProductError(
+        "variant_required",
+        "This product has several variants. Pick one to add it.",
+        400,
+        variants=choices,
+    )
 
 
 _FETCH_ERRORS: dict[str, tuple[str, int, str]] = {
@@ -313,12 +369,19 @@ def add_product_for_user(db: Session, user: User, url: str) -> tuple[Product, Wa
     created = product is None
     if product is None:
         retailer = find_retailer(db, domain)
-        if retailer is not None:
-            _check_retailer_usable(retailer)
-            result = _scrape_known(db, retailer, normalized)
-        else:
-            scraped = _scrape_new(db, normalized, domain)
-            result, retailer = scraped.result, scraped.retailer
+        try:
+            if retailer is not None:
+                _check_retailer_usable(retailer)
+                result = _scrape_known(db, retailer, normalized)
+            else:
+                scraped = _scrape_new(db, normalized, domain)
+                result, retailer = scraped.result, scraped.retailer
+        except AddProductError as err:
+            cause = err.__cause__
+            picker = _variant_required(normalized, cause) if isinstance(cause, ParseError) else None
+            if picker is not None:
+                raise picker from None
+            raise
         product, created = create_product(
             db,
             normalized=normalized,

@@ -500,6 +500,18 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AddProductErrorBody */
+        AddProductErrorBody: {
+            detail: components["schemas"]["AddProductErrorDetail"];
+        };
+        /** AddProductErrorDetail */
+        AddProductErrorDetail: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            variants?: components["schemas"]["VariantChoices"] | null;
+        };
         /** Body_login_api_v1_auth_login_post */
         Body_login_api_v1_auth_login_post: {
             /** Grant Type */
@@ -793,6 +805,8 @@ export interface components {
             in_stock: boolean | null;
             /** Image Url */
             image_url?: string | null;
+            /** Url */
+            url: string;
         };
         /** ProductVariantsRead */
         ProductVariantsRead: {
@@ -1066,6 +1080,23 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VariantChoices
+         * @description The variants of a product that couldn't be added without picking one (SPEC 20.9).
+         */
+        VariantChoices: {
+            /** Title */
+            title: string;
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "USD" | "CAD";
+            /** Options */
+            options: components["schemas"]["VariantOption"][];
+            /** Variants */
+            variants: components["schemas"]["ProductVariant"][];
         };
         /** VariantOption */
         VariantOption: {
@@ -1626,6 +1657,15 @@ export interface operations {
                     "application/json": components["schemas"]["ProductWithWatch"];
                 };
             };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddProductErrorBody"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -1633,6 +1673,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddProductErrorBody"];
                 };
             };
         };

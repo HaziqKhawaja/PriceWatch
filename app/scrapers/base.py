@@ -27,6 +27,9 @@ class ParseError(Exception):
     def __init__(self, message: str, *, code: ParseCode = "parse_failed"):
         super().__init__(message)
         self.code = code
+        # For variant_required on Shopify stores: the parsed `ShopifyVariants`, so add-product
+        # can offer the picker (SPEC 20.9). Typed loosely to avoid a scrapers import cycle.
+        self.variants: object | None = None
 
 
 class UnsupportedURLError(Exception):

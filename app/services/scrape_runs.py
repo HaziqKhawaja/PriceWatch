@@ -3,12 +3,12 @@ import random
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import exists, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import SessionLocal
-from app.models import PriceSnapshot, Product, Retailer, ScrapeRun
+from app.models import PriceSnapshot, Product, Retailer, ScrapeRun, Watch
 from app.scrapers.base import ParseError, UnsupportedURLError
 from app.scrapers.registry import get_scraper_by_key
 from app.services import alerts, email_alerts, webhooks
@@ -173,6 +173,13 @@ def _due_filter(now: datetime):
     return or_(Product.next_scrape_at.is_(None), Product.next_scrape_at <= now)
 
 
+def _watched():
+    """Only products somebody watches (active or paused) are checked, by the scheduler and
+    manual runs alike (SPEC 20.10). No wake-up logic is needed when a watch is added later:
+    an unwatched product keeps its past `next_scrape_at`, so it is due on the next tick."""
+    return exists().where(Watch.product_id == Product.id)
+
+
 def has_due_products(db: Session) -> bool:
     """True if some product is due and its retailer is active and not in cooldown."""
     now = datetime.now(UTC)
@@ -182,6 +189,7 @@ def has_due_products(db: Session) -> bool:
             .join(Retailer, Product.retailer_id == Retailer.id)
             .where(
                 _due_filter(now),
+                _watched(),
                 Retailer.active.is_(True),
                 or_(Retailer.blocked_until.is_(None), Retailer.blocked_until <= now),
             )
@@ -197,8 +205,8 @@ def execute_scrape_run(
     *,
     due_only: bool = True,
 ) -> None:
-    """Scrape due products (scheduler), or every product (`due_only=False`, manual admin
-    runs). Cooldowns, robots.txt and rate limits apply either way."""
+    """Scrape due watched products (scheduler), or every watched product (`due_only=False`,
+    manual admin runs). Cooldowns, robots.txt and rate limits apply either way."""
     db = session_factory()
     attempted = succeeded = failed = skipped = 0
     errors: list[str] = []
@@ -209,6 +217,7 @@ def execute_scrape_run(
             query = select(Product.id, Product.url, Product.retailer_id).order_by(
                 Product.next_scrape_at.asc().nulls_first(), Product.id
             )
+            query = query.where(_watched())
             if due_only:
                 query = query.where(_due_filter(now))
             rows = db.execute(query).all()

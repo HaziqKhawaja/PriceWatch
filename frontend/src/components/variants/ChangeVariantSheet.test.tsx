@@ -15,7 +15,15 @@ const variant = (
   options: string[],
   price: string,
   in_stock: boolean | null = true,
-) => ({ id, title: options.join(" / "), options, price, in_stock, image_url: null });
+) => ({
+  id,
+  title: options.join(" / "),
+  options,
+  price,
+  in_stock,
+  image_url: null,
+  url: `https://shop.mock/p?variant=${id}`,
+});
 
 const tent: ProductVariantsRead = {
   product_id: 5,

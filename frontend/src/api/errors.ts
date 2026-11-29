@@ -1,3 +1,7 @@
+import type { components } from "./schema";
+
+export type VariantChoices = components["schemas"]["VariantChoices"];
+
 export const NETWORK_ERROR_MESSAGE =
   "Can't reach the server. Check your connection and try again.";
 
@@ -9,11 +13,22 @@ export interface ApiError {
   code?: string;
   /** Seconds from a `Retry-After` header (429s), when present. */
   retryAfter?: number;
+  /** Variants to pick from, on a 400 `variant_required` (SPEC 20.9). */
+  variants?: VariantChoices;
 }
 
 interface ValidationItem {
   loc?: unknown;
   msg?: unknown;
+}
+
+function isVariantChoices(value: unknown): value is VariantChoices {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Array.isArray((value as { variants?: unknown }).variants) &&
+    Array.isArray((value as { options?: unknown }).options)
+  );
 }
 
 function fallbackMessage(status: number): string {
@@ -42,13 +57,18 @@ export function parseApiError(error: unknown, status?: number): ApiError {
   }
 
   if (typeof detail === "object" && detail !== null && !Array.isArray(detail)) {
-    const { code: errCode, message } = detail as { code?: unknown; message?: unknown };
+    const {
+      code: errCode,
+      message,
+      variants,
+    } = detail as { code?: unknown; message?: unknown; variants?: unknown };
     if (typeof message === "string" && message !== "") {
       return {
         status: code,
         message,
         fieldErrors: {},
         ...(typeof errCode === "string" ? { code: errCode } : {}),
+        ...(isVariantChoices(variants) ? { variants } : {}),
       };
     }
   }

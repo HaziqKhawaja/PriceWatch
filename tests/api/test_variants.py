@@ -178,6 +178,7 @@ def test_variants_payload(client, auth_headers, db_session, retailer, net):
         "options": ["S", "Blue"],
         "price": "20.99",
         "in_stock": True,
+        "url": f"http://{HOST}/products/tent?variant=2",
     }
     assert body["variants"][2]["in_stock"] is False
     assert body["variants"][0]["image_url"].startswith("/api/v1/images/")

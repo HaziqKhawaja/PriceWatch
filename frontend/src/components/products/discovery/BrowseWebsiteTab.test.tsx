@@ -173,10 +173,13 @@ describe("Browse a website: step 1", () => {
   });
 
   it("normalizes a bare domain to https and shows a skeleton while pending", async () => {
+    // The response waits for `release()`, so the pending state can't race a slow machine.
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
     server.use(
       http.post("*/api/v1/discover", async ({ request }) => {
         bodies.push(await request.json());
-        await delay(80);
+        await gate;
         return HttpResponse.json(discovery());
       }),
     );
@@ -186,6 +189,7 @@ describe("Browse a website: step 1", () => {
     expect(screen.getByRole("button", { name: "Finding products…" })).toBeDisabled();
     expect(screen.getByTestId("discovery-skeleton").children).toHaveLength(6);
     expect(screen.getByRole("dialog").className).toContain("max-w-5xl");
+    release();
     await screen.findByTestId("discovery-grid");
     expect(bodies).toEqual([{ url: "https://anker.com" }]);
   });
@@ -257,9 +261,14 @@ describe("Browse a website: step 1", () => {
   });
 
   it("closing while pending is allowed and the late response is ignored", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let responded: () => void = () => {};
+    const sent = new Promise<void>((resolve) => (responded = resolve));
     server.use(
       http.post("*/api/v1/discover", async () => {
-        await delay(60);
+        await gate;
+        responded();
         return HttpResponse.json(discovery());
       }),
     );
@@ -267,7 +276,9 @@ describe("Browse a website: step 1", () => {
     await browse();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    await delay(120);
+    release(); // the response arrives only after the dialog closed
+    await sent;
+    await delay(20);
     await userEvent.click(screen.getByRole("button", { name: "reopen" }));
     expect(screen.queryByTestId("discovery-grid")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Store page")).toHaveValue("");

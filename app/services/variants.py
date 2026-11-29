@@ -14,13 +14,14 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import Product, User, Watch
-from app.schemas.variants import ProductVariant, ProductVariantsRead, VariantOption
+from app.schemas.variants import ProductVariantsRead, VariantOption
 from app.scrapers.base import ParseError, ScrapeResult
 from app.scrapers.shopify import (
     ShopifyVariants,
     parse_variants_json,
     product_handle,
     variant_title_suffix,
+    variant_url,
 )
 from app.services.auth_limits import SlidingWindowLimiter
 from app.services.fetcher import FetchError, fetch
@@ -32,6 +33,7 @@ from app.services.products import (
     mark_blocked,
     normalize_url,
     strip_tracking_params,
+    variant_models,
 )
 
 CACHE_TTL_SECONDS = 600
@@ -158,17 +160,7 @@ def get_variants(db: Session, user: User, product: Product) -> ProductVariantsRe
         currency=product.currency,
         current_variant_id=_current_variant_id(product, data),
         options=[VariantOption(name=n, values=list(v)) for n, v in data.options],
-        variants=[
-            ProductVariant(
-                id=v.id,
-                title=v.title,
-                options=list(v.options),
-                price=v.price,
-                in_stock=v.available,
-                image_url=v.image_url,
-            )
-            for v in data.variants
-        ],
+        variants=variant_models(data, *_base(product)),
     )
 
 
@@ -187,9 +179,7 @@ def change_variant(
         raise AddProductError("invalid_variant", "That variant doesn't exist.", 422)
 
     origin, handle = _base(current)
-    target = strip_tracking_params(
-        normalize_url(f"{origin}/products/{handle}?variant={variant.id}")
-    )
+    target = strip_tracking_params(normalize_url(variant_url(origin, handle, variant.id)))
     if target == current.url:
         return current, watch
 

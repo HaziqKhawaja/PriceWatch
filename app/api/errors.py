@@ -12,6 +12,6 @@ def http_error(exc: AddProductError) -> HTTPException:
         headers = {"Retry-After": str(math.ceil(exc.retry_after))}
     return HTTPException(
         status_code=exc.status,
-        detail={"code": exc.code, "message": exc.message},
+        detail=exc.detail(),
         headers=headers,
     )

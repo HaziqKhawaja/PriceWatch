@@ -8,22 +8,25 @@ from app.api.errors import http_error
 from app.models import Product, Retailer
 from app.schemas.common import Page
 from app.schemas.product import ProductCreate, ProductRead, ProductWithWatch
-from app.schemas.variants import ProductVariantsRead
+from app.schemas.variants import AddProductErrorBody, ProductVariantsRead
 from app.services import variants
 from app.services.products import AddProductError, add_product_for_user
 
 router = APIRouter(prefix="/products", tags=["products"])
 
 
-@router.post("", response_model=ProductWithWatch, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ProductWithWatch,
+    status_code=status.HTTP_201_CREATED,
+    responses={400: {"model": AddProductErrorBody}, 502: {"model": AddProductErrorBody}},
+)
 def create_product(payload: ProductCreate, db: DbSession, user: CurrentUser, response: Response):
     try:
         product, watch, created = add_product_for_user(db, user, payload.url)
     except AddProductError as exc:
         # Intentional exception to string details: clients get a stable code (spec 16.7).
-        raise HTTPException(
-            status_code=exc.status, detail={"code": exc.code, "message": exc.message}
-        ) from None
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from None
     if not created:
         response.status_code = status.HTTP_200_OK
     return ProductWithWatch.model_validate(
